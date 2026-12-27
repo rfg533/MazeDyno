@@ -1,0 +1,45 @@
+MAZE DYNO 0.3.0 - INSTALLATION
+==============================
+By maze179
+
+BEFORE YOU START
+1. Check that your game build is 1.0.2.1.
+2. Install ViceHook 0.33.0 or newer, if you don't have it:
+   https://github.com/0x000NULL/vicehook/releases
+3. Close the game.
+
+INSTALL
+1. Open the folder that contains ViceHook.dll. This is your launcher's
+   mods folder, not the game folder. For VODKA it is usually:
+   %LOCALAPPDATA%\VODKA\mods
+2. Copy MazeDyno.asi and MazeDyno.png from the mods folder of this
+   archive into that folder.
+3. If you use VISE, copy maze_dyno.luau and maze_dyno.png from the
+   scripts folder of this archive into VISE's scripts folder, for VODKA:
+   %LOCALAPPDATA%\VODKA\scripts
+   VISE runs the phone's home screen, so without these two files the
+   app has no icon. Without VISE you don't need them.
+4. Start the game, load your save and open the phone. The icon is a
+   brake disc. It can be on the second page.
+
+YOUR FIRST RUN
+1. Get in a car, open the phone and choose Maze Dyno.
+2. Press select again to start a run, then put the phone away.
+3. Stop the car. When the screen says "Ready. Full throttle!", hold full
+   throttle on a long, flat road through at least two or three gears.
+4. Brake. The result shows on the screen and the graph is in the app.
+
+THE APP
+- Left and right change the page: Live, Graph, HUD.
+- Select starts or cancels a run. On the HUD page it switches the chosen
+  line on or off, up and down choose the line.
+
+UPDATE
+Close the game and replace the files. Your results and HUD settings are
+kept.
+
+UNINSTALL
+Close the game and delete these files:
+- mods folder: MazeDyno.asi, .png, .ini, .log and .runs
+- scripts folder: maze_dyno.luau, maze_dyno.png and .data\maze_dyno.json
+The mod changes nothing in your car or your save.

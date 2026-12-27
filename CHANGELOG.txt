@@ -1,0 +1,14 @@
+MAZE DYNO - CHANGELOG
+=====================
+By maze179
+
+0.3.0
+First public version.
+- Dyno runs: power and torque over the revs, 0 to 50 and 0 to 100 km/h
+  times.
+- Its own app on the in-game phone, with a live rev counter, the graph
+  and the HUD settings.
+- Every run is compared with the one before it in the same car model.
+  Results are kept after you close the game.
+- Optional HUD with revs, gear, speed, live power, live torque and your
+  last result.
