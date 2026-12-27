@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-0.3.0-ff4fb4)
+![Version](https://img.shields.io/badge/version-0.3.1-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -18,6 +18,13 @@
 ---
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
+
+## 🆕 New in 0.3.1
+
+- Power and torque are no longer far too high after a run at high speed in a high gear. In 0.3.0 one car could show 469 hp in one run and 649 hp in the next.
+- Two runs of the same car now give closer results.
+- Live power in the HUD is worked out the same way.
+- Your kept runs are worked out again, so you don't have to repeat them.
 
 ## ✨ What it does
 

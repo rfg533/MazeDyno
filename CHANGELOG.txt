@@ -2,6 +2,14 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+0.3.1
+- Power and torque are no longer far too high after a run at high speed
+  in a high gear. In 0.3.0 one car could show 469 hp in one run and
+  649 hp in the next.
+- Two runs of the same car now give closer results.
+- Live power in the HUD is worked out the same way.
+- Your kept runs are worked out again, so you don't have to repeat them.
+
 0.3.0
 First public version.
 - Dyno runs: power and torque over the revs, 0 to 50 and 0 to 100 km/h
