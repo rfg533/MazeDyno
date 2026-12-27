@@ -17,7 +17,7 @@
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "0.3.0"
+#define MOD_VERSION "0.3.1"
 
 namespace {
 
@@ -162,7 +162,7 @@ float WindowShape() {
 }
 
 void LogRun(const dyno::Result& r, uint32_t model, double game, double clock) {
-    LogLine("a", "Run: car %08X, mass %.0f kg, redline %.0f rpm, graph %s, drag %.2f (this run says %.2f).", model, r.mass, r.redline, r.valid ? "yes" : "no", r.drag, dyno::DragOf(r.gears));
+    LogLine("a", "Run: car %08X, mass %.0f kg, redline %.0f rpm, graph %s.", model, r.mass, r.redline, r.valid ? "yes" : "no");
     LogLine("a", "  %.0f hp at %.0f rpm, %.0f Nm at %.0f rpm, 0-50 in %.2f s, 0-100 in %.2f s, fastest %.0f km/h, %.2f s of game time in %.2f s.",
             r.peakPower / dyno::HP, r.peakPowerRpm, r.peakTorque, r.peakTorqueRpm, r.to50, r.to100, r.topSpeed * dyno::KMH, game, clock);
     auto points = [](std::string line, const std::vector<dyno::Point>& curve) {
@@ -253,6 +253,9 @@ void LoadRuns() {
 }
 
 void ScriptMain() {
+    LARGE_INTEGER rate, begin, ready;
+    QueryPerformanceFrequency(&rate);
+    QueryPerformanceCounter(&begin);
     LogLine("w", "Maze Dyno " MOD_VERSION);
     g_vise = GetModuleHandleW(L"vise_core.dll") != nullptr;
 #ifdef DYNO_TEST_VISE
@@ -275,9 +278,8 @@ void ScriptMain() {
     int app = layerBegin(0);
     layerEnd();
     int presses = ReadPresses();
-    LogLine("a", "Ready. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
-    LARGE_INTEGER rate;
-    QueryPerformanceFrequency(&rate);
+    QueryPerformanceCounter(&ready);
+    LogLine("a", "Ready in %.1f ms. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", (ready.QuadPart - begin.QuadPart) * 1000.0 / rate.QuadPart, logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
     double worked = 0, most = 0;
     int frames = 0, reports = 0;
 
@@ -286,8 +288,7 @@ void ScriptMain() {
     int up = 0, phoneOpens = 0;
     bool wasOpen = false, loggedCar = false;
     Vehicle runCar, meterCar;
-    uint32_t model = 0, dragOf = 0;
-    float drag = dyno::DRAG;
+    uint32_t model = 0;
     for (;; WAIT(0)) {
         // How long a frame of ours takes, for the log.
         struct Timer {
@@ -350,13 +351,7 @@ void ScriptMain() {
         }
         if (!car.valid() || car != meterCar) g_meter.Clear();
         meterCar = car;
-        if (measure && g_hud.on) {
-            if (model != dragOf) {
-                auto it = g_runs.find(model);
-                drag = it == g_runs.end() ? dyno::DRAG : it->second.last.drag, dragOf = model;
-            }
-            g_meter.Feed(sample, mass, drag);
-        }
+        if (measure && g_hud.on) g_meter.Feed(sample, mass);
         if (g_run.Active()) {
             if (!car.valid() || car != runCar) g_run.Cancel();
             else if (measure) {
@@ -375,7 +370,6 @@ void ScriptMain() {
                         g_runs[model].Add(g_run.result);
                         SaveRuns();
                         g_run.result = g_runs[model].last;
-                        dragOf = 0;
                         g_page = 1;
                     }
                     LogRun(g_run.result, model, seconds, (clock - runClock) / 1000.0);
