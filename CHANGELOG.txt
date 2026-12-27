@@ -2,6 +2,25 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+0.5.0
+- Start lights: put the phone away, wait for green and see your
+  reaction time. A false start is shown too, but your times still
+  count.
+- Live results: 0 to 100, 100 to 200, the quarter mile and braking
+  pop up on the screen as you do them, with the difference to your
+  baseline or last run.
+- Records: the best results of every car model are kept, and the
+  screen tells you when you beat one.
+- New Cars page: all the cars you have tested, sorted by power, 0 to
+  100, quarter mile or braking.
+- Units: km/h with hp or kW, or mph with hp and lb-ft. In mph you
+  get 0 to 30, 0 to 60, 60 to 120 and braking from 60.
+- A big START RUN button, and a clear mark on the screen while a run
+  is measured.
+- The HUD background can be made see-through, and the HUD hides
+  while the car is parked in a workshop.
+- A start that never gets to 50 km/h no longer counts as a run.
+
 0.4.0
 - New Times page: 0 to 50, 0 to 100 and 100 to 200 km/h, the quarter
   mile, braking from 100 km/h to a stop and your highest speed. One

@@ -1,4 +1,4 @@
-MAZE DYNO 0.4.0 - INSTALLATION
+MAZE DYNO 0.5.0 - INSTALLATION
 ==============================
 By maze179
 
@@ -24,24 +24,27 @@ INSTALL
 
 YOUR FIRST RUN
 1. Get in a car, open the phone and choose Maze Dyno.
-2. Press select again to start a run, then put the phone away.
-3. Stop the car. When the screen says "Ready. Full throttle!", hold full
-   throttle on a long, flat road through at least two or three gears.
+2. Press select on START RUN, then put the phone away.
+3. Stop the car and wait for the green lights. Then hold full throttle
+   on a long, flat road through at least two or three gears.
 4. Brake hard to a stop. Your power shows on the screen, everything else
    is in the app.
 You can end the braking part early: get out, or open the app and press
 select. The rest of the run is kept.
 
 THE APP
-- Left and right change the page: Live, Graph, Times, HUD.
+- Left and right change the page: Live, Graph, Times, Cars, Settings.
 - Select starts or cancels a run. After a run, up and down on the Graph
   and Times pages let you keep it as the baseline instead.
-- On the HUD page up and down choose a line, select switches it.
+- On the Cars page select changes what the cars are sorted by.
+- On the Settings page up and down choose a line, select changes it:
+  the HUD, its place and background, the start lights, the corner marks
+  shown while a run is measured, and the units.
 
 UPDATE
 When a new version is out, the Live page says so. Press up or down to
 choose the download, then restart the game. You can also close the game
-and replace the files yourself. Your results and HUD settings are kept.
+and replace the files yourself. Your results and settings are kept.
 When the game starts, the mod asks GitHub for the newest version. It
 sends nothing about you or your game. To turn this off, set
 CheckAtStart=0 under [Updates] in MazeDyno.ini.

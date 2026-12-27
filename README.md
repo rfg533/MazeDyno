@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-0.4.0-ff4fb4)
+![Version](https://img.shields.io/badge/version-0.5.0-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -19,28 +19,34 @@
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
-## 🆕 New in 0.4.0
+## 🆕 New in 0.5.0
 
-- New Times page: 0 to 50, 0 to 100 and 100 to 200 km/h, the quarter mile, braking from 100 km/h to a stop and your highest speed. One run gives you all of them.
-- Keep any car's last run as its baseline. Later runs of that car model are compared with it, so you can see what all your upgrades did together.
-- Differences in power and torque now come only from the revs that both runs have.
-- The app tells you when a new version is out on GitHub and can download it for you. Nothing is downloaded until you choose it.
-- The mod no longer holds the game up for about half a second at the start.
+- Start lights: put the phone away, wait for green and see your reaction time. A false start is shown too, but your times still count.
+- Live results: 0 to 100, 100 to 200, the quarter mile and braking pop up on the screen as you do them, with the difference to your baseline or last run.
+- Records: the best results of every car model are kept, and the screen tells you when you beat one.
+- New Cars page: all the cars you have tested, sorted by power, 0 to 100, quarter mile or braking.
+- Units: km/h with hp or kW, or mph with hp and lb-ft. In mph you get 0 to 30, 0 to 60, 60 to 120 and braking from 60.
+- A big START RUN button, and a clear mark on the screen while a run is measured.
+- The HUD background can be made see-through, and the HUD hides while the car is parked in a workshop.
+- A start that never gets to 50 km/h no longer counts as a run.
 
 ## ✨ What it does
 
-- 📈 **Power graph:** power in hp and torque in Nm over the revs
+- 📈 **Power graph:** power and torque over the revs
+- 🚦 **Start lights:** with your reaction time and false starts
 - ⏱️ **Times:** 0 to 50, 0 to 100 and 100 to 200 km/h, and the quarter mile
 - 🛑 **Braking:** distance and time from 100 km/h to a stop
 - 🔁 **Comparison:** each run is shown next to your baseline or the run before in the same car model, with the difference
-- 💾 **Kept results:** the last two runs and the baseline of every car model stay after you close the game
+- 🏆 **Records and ranking:** the best results of every car model, and all your cars sorted by what you choose
+- 💾 **Kept results:** the last two runs, the baseline and the records of every car model stay after you close the game
+- 🌍 **Units:** km/h or mph, hp or kW, Nm or lb-ft
 - 🖥️ **HUD:** revs and gear, speed, live power, live torque and your last result. Show what you want in one of five places on the screen
 
 ## 🏁 Your first run
 
 1. Get in a car, open the phone and choose **Maze Dyno**.
-2. Press select again to start a run, then put the phone away.
-3. Stop the car. When the screen says **Ready. Full throttle!**, hold full throttle on a long, flat road through at least two or three gears.
+2. Press select on **START RUN**, then put the phone away.
+3. Stop the car and wait for the green lights. Then hold full throttle on a long, flat road through at least two or three gears.
 4. Brake hard to a stop. Your power shows on the screen, everything else is in the app.
 
 You can end the braking part early: get out, or open the app and press select. The rest of the run is kept.
@@ -50,9 +56,10 @@ You can end the braking part early: get out, or open the app and press select. T
 | **Live** | Rev counter, gear, speed and redline | Starts or cancels a run, or gets a new version |
 | **Graph** | Power and torque over the revs | Starts a run, or keeps the last one as the baseline |
 | **Times** | Acceleration, quarter mile, braking and highest speed | Starts a run, or keeps the last one as the baseline |
-| **HUD** | What the HUD shows and where | Switches the chosen line |
+| **Cars** | The best result of every car you tested | Changes the sorting |
+| **Settings** | HUD, start lights, corner marks and units | Changes the chosen line |
 
-Left and right change the page. Up and down change what select does, or the line on the HUD page.
+Left and right change the page. Up and down change what select does, scroll the Cars page, or choose the line on the Settings page.
 
 ## 📋 Requirements
 
@@ -78,6 +85,7 @@ Updating or removing the mod? See [INSTALL.txt](INSTALL.txt).
 - Compare runs on the same stretch of road. Traffic, bends and wheelspin lower the result.
 - Very powerful cars spin their wheels in the low gears. Those revs are then missing from the graph.
 - Results are kept for each car model, so two cars of the same model share them.
+- Your reaction time never changes the measured times. The clock starts when the car moves.
 - To get 100 to 200 km/h you have to reach 200, and to get the braking distance you have to brake from over 100 km/h to a stop.
 - Nothing in your car or your save is changed.
 - When the game starts, the mod asks GitHub for the newest version. It sends nothing about you or your game. To turn this off, set `CheckAtStart=0` under `[Updates]` in `MazeDyno.ini`.
@@ -103,6 +111,7 @@ source\build.cmd C:\path\to\ViceHook\SDK
 
 - 👤 **maze179**: author
 - 🪝 **Ethan Aldrich**: [ViceHook](https://github.com/0x000NULL/vicehook) and its SDK (MIT). Its list of game functions comes from the GTA VI NativeDB ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
+- 🚗 **ACDevkit and the Kerosene contributors**: the list of vehicle names from [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT)
 - 🤖 The code and images were made with AI (Claude)
 
 Released under the [MIT licence](LICENSE.txt).
