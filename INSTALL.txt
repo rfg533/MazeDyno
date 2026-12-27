@@ -1,4 +1,4 @@
-MAZE DYNO 0.5.0 - INSTALLATION
+MAZE DYNO 0.5.1 - INSTALLATION
 ==============================
 By maze179
 
@@ -42,9 +42,10 @@ THE APP
   shown while a run is measured, and the units.
 
 UPDATE
-When a new version is out, the Live page says so. Press up or down to
-choose the download, then restart the game. You can also close the game
-and replace the files yourself. Your results and settings are kept.
+When a new version is out, the app says so when you open it. Choose
+Download, then restart the game. Ignore hides that version.
+Versions 0.4.0 and 0.5.0 can't do this: close the game and replace
+MazeDyno.asi yourself this one time. Your results and settings are kept.
 When the game starts, the mod asks GitHub for the newest version. It
 sends nothing about you or your game. To turn this off, set
 CheckAtStart=0 under [Updates] in MazeDyno.ini.

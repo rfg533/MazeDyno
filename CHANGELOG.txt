@@ -2,6 +2,14 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+0.5.1
+- The update inside the app works now. In 0.4.0 and 0.5.0 it
+  downloaded the new version but couldn't put it in place.
+- When a new version is out, the app shows it as soon as you open
+  it. Choose Download or Ignore.
+- The version and the author are shown at the bottom of the app.
+- If you have 0.4.0 or 0.5.0, update by hand this one time.
+
 0.5.0
 - Start lights: put the phone away, wait for green and see your
   reaction time. A false start is shown too, but your times still

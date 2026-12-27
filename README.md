@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-0.5.0-ff4fb4)
+![Version](https://img.shields.io/badge/version-0.5.1-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -19,7 +19,14 @@
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
-## 🆕 New in 0.5.0
+## 🆕 New in 0.5.1
+
+- The update inside the app works now. In 0.4.0 and 0.5.0 it downloaded the new version but couldn't put it in place.
+- When a new version is out, the app shows it as soon as you open it. Choose Download or Ignore.
+- The version and the author are shown at the bottom of the app.
+- If you have 0.4.0 or 0.5.0, update by hand this one time.
+
+## 🚦 New in 0.5.0
 
 - Start lights: put the phone away, wait for green and see your reaction time. A false start is shown too, but your times still count.
 - Live results: 0 to 100, 100 to 200, the quarter mile and braking pop up on the screen as you do them, with the difference to your baseline or last run.
@@ -53,7 +60,7 @@ You can end the braking part early: get out, or open the app and press select. T
 
 | Page | What it shows | Select |
 |---|---|---|
-| **Live** | Rev counter, gear, speed and redline | Starts or cancels a run, or gets a new version |
+| **Live** | Rev counter, gear, speed and redline | Starts or cancels a run |
 | **Graph** | Power and torque over the revs | Starts a run, or keeps the last one as the baseline |
 | **Times** | Acceleration, quarter mile, braking and highest speed | Starts a run, or keeps the last one as the baseline |
 | **Cars** | The best result of every car you tested | Changes the sorting |
