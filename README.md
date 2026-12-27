@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-0.3.1-ff4fb4)
+![Version](https://img.shields.io/badge/version-0.4.0-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -19,19 +19,21 @@
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
-## 🆕 New in 0.3.1
+## 🆕 New in 0.4.0
 
-- Power and torque are no longer far too high after a run at high speed in a high gear. In 0.3.0 one car could show 469 hp in one run and 649 hp in the next.
-- Two runs of the same car now give closer results.
-- Live power in the HUD is worked out the same way.
-- Your kept runs are worked out again, so you don't have to repeat them.
+- New Times page: 0 to 50, 0 to 100 and 100 to 200 km/h, the quarter mile, braking from 100 km/h to a stop and your highest speed. One run gives you all of them.
+- Keep any car's last run as its baseline. Later runs of that car model are compared with it, so you can see what all your upgrades did together.
+- Differences in power and torque now come only from the revs that both runs have.
+- The app tells you when a new version is out on GitHub and can download it for you. Nothing is downloaded until you choose it.
+- The mod no longer holds the game up for about half a second at the start.
 
 ## ✨ What it does
 
 - 📈 **Power graph:** power in hp and torque in Nm over the revs
-- ⏱️ **Times:** 0 to 50 and 0 to 100 km/h
-- 🔁 **Comparison:** each run is shown next to the one before it in the same car model, with the difference
-- 💾 **Kept results:** the last two runs of every car model stay after you close the game
+- ⏱️ **Times:** 0 to 50, 0 to 100 and 100 to 200 km/h, and the quarter mile
+- 🛑 **Braking:** distance and time from 100 km/h to a stop
+- 🔁 **Comparison:** each run is shown next to your baseline or the run before in the same car model, with the difference
+- 💾 **Kept results:** the last two runs and the baseline of every car model stay after you close the game
 - 🖥️ **HUD:** revs and gear, speed, live power, live torque and your last result. Show what you want in one of five places on the screen
 
 ## 🏁 Your first run
@@ -39,15 +41,18 @@ Did that engine swap really make the car faster? Open **Maze Dyno** on your phon
 1. Get in a car, open the phone and choose **Maze Dyno**.
 2. Press select again to start a run, then put the phone away.
 3. Stop the car. When the screen says **Ready. Full throttle!**, hold full throttle on a long, flat road through at least two or three gears.
-4. Brake. The result shows on the screen and the graph is in the app.
+4. Brake hard to a stop. Your power shows on the screen, everything else is in the app.
+
+You can end the braking part early: get out, or open the app and press select. The rest of the run is kept.
 
 | Page | What it shows | Select |
 |---|---|---|
-| **Live** | Rev counter, gear, speed and redline | Starts or cancels a run |
-| **Graph** | Power, torque, times and the run before | Starts or cancels a run |
+| **Live** | Rev counter, gear, speed and redline | Starts or cancels a run, or gets a new version |
+| **Graph** | Power and torque over the revs | Starts a run, or keeps the last one as the baseline |
+| **Times** | Acceleration, quarter mile, braking and highest speed | Starts a run, or keeps the last one as the baseline |
 | **HUD** | What the HUD shows and where | Switches the chosen line |
 
-Left and right change the page.
+Left and right change the page. Up and down change what select does, or the line on the HUD page.
 
 ## 📋 Requirements
 
@@ -73,7 +78,9 @@ Updating or removing the mod? See [INSTALL.txt](INSTALL.txt).
 - Compare runs on the same stretch of road. Traffic, bends and wheelspin lower the result.
 - Very powerful cars spin their wheels in the low gears. Those revs are then missing from the graph.
 - Results are kept for each car model, so two cars of the same model share them.
-- Nothing in your car or your save is changed, and the mod never goes online.
+- To get 100 to 200 km/h you have to reach 200, and to get the braking distance you have to brake from over 100 km/h to a stop.
+- Nothing in your car or your save is changed.
+- When the game starts, the mod asks GitHub for the newest version. It sends nothing about you or your game. To turn this off, set `CheckAtStart=0` under `[Updates]` in `MazeDyno.ini`.
 - Single-player only.
 
 ## 🐞 Something doesn't work?

@@ -1,4 +1,4 @@
-MAZE DYNO 0.3.1 - INSTALLATION
+MAZE DYNO 0.4.0 - INSTALLATION
 ==============================
 By maze179
 
@@ -27,19 +27,27 @@ YOUR FIRST RUN
 2. Press select again to start a run, then put the phone away.
 3. Stop the car. When the screen says "Ready. Full throttle!", hold full
    throttle on a long, flat road through at least two or three gears.
-4. Brake. The result shows on the screen and the graph is in the app.
+4. Brake hard to a stop. Your power shows on the screen, everything else
+   is in the app.
+You can end the braking part early: get out, or open the app and press
+select. The rest of the run is kept.
 
 THE APP
-- Left and right change the page: Live, Graph, HUD.
-- Select starts or cancels a run. On the HUD page it switches the chosen
-  line on or off, up and down choose the line.
+- Left and right change the page: Live, Graph, Times, HUD.
+- Select starts or cancels a run. After a run, up and down on the Graph
+  and Times pages let you keep it as the baseline instead.
+- On the HUD page up and down choose a line, select switches it.
 
 UPDATE
-Close the game and replace the files. Your results and HUD settings are
-kept.
+When a new version is out, the Live page says so. Press up or down to
+choose the download, then restart the game. You can also close the game
+and replace the files yourself. Your results and HUD settings are kept.
+When the game starts, the mod asks GitHub for the newest version. It
+sends nothing about you or your game. To turn this off, set
+CheckAtStart=0 under [Updates] in MazeDyno.ini.
 
 UNINSTALL
 Close the game and delete these files:
-- mods folder: MazeDyno.asi, .png, .ini, .log and .runs
+- mods folder: every file whose name starts with MazeDyno
 - scripts folder: maze_dyno.luau, maze_dyno.png and .data\maze_dyno.json
 The mod changes nothing in your car or your save.

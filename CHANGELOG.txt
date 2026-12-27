@@ -2,6 +2,20 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+0.4.0
+- New Times page: 0 to 50, 0 to 100 and 100 to 200 km/h, the quarter
+  mile, braking from 100 km/h to a stop and your highest speed. One
+  run gives you all of them.
+- Keep any car's last run as its baseline. Later runs of that car
+  model are compared with it, so you can see what all your upgrades
+  did together.
+- Differences in power and torque now come only from the revs that
+  both runs have.
+- The app tells you when a new version is out on GitHub and can
+  download it for you. Nothing is downloaded until you choose it.
+- The mod no longer holds the game up for about half a second at the
+  start.
+
 0.3.1
 - Power and torque are no longer far too high after a run at high speed
   in a high gear. In 0.3.0 one car could show 469 hp in one run and
