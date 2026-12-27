@@ -1,0 +1,290 @@
+// The measurement itself: no game calls here, so it can be tested without the game.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace dyno {
+
+constexpr float KMH = 3.6f, HP = 745.7f, RPM = 9.549297f;
+
+struct Sample {
+    double time;    // seconds of game time
+    float speed;    // m/s
+    float height;   // m
+    float rpm;      // 0 when the car gives none
+    int gear;       // 1 is first, 0 neutral or not known, -1 reverse
+    bool shifting;
+};
+
+struct Point {
+    float rpm, power, torque; // W, Nm
+    float speed;              // m/s
+};
+using Gears = std::vector<std::pair<int, std::vector<Point>>>;
+
+struct Result {
+    bool valid = false;
+    std::vector<Point> curve; // the engine's: all gears together, with what the air takes added back
+    float drag = 0;           // used for the curve
+    Gears gears; // every pull as measured, at the wheels and without the air
+    float mass = 0, redline = 0;
+    float peakPower = 0, peakPowerRpm = 0, peakTorque = 0, peakTorqueRpm = 0;
+    float to50 = 0, to100 = 0, topSpeed = 0; // seconds and m/s, 0 when not reached
+};
+
+enum State { IDLE, STOPPING, READY, RUNNING, DONE, TOO_SHORT };
+
+constexpr float BIN = 250;        // rpm
+constexpr double HALF_WINDOW = 0.12;
+constexpr double SETTLE = 0.12;   // seconds after a gear change that don't count
+constexpr float SLIP = 1.12f;     // more revs than this for the speed: the wheels spin or the clutch slips
+constexpr int LEAST_POINTS = 4;
+constexpr float DRAG = 1.2f;      // W per (m/s)^3, what two very different cars of the game gave
+
+// Power is how fast the car's energy grows, uphill and downhill included. The slope is a straight line fitted through the
+// samples around each one, so a jumpy frame changes little.
+inline std::vector<Point> CurveOf(const Sample* s, int count, float mass) {
+    struct Bin { double power = 0, omega = 0, speed = 0; int n = 0; };
+    std::vector<Bin> bins(100);
+    for (int i = 0; i < count; i++) {
+        double meanT = 0, meanE = 0;
+        int a = i, b = i, n = 0;
+        while (a > 0 && s[i].time - s[a - 1].time <= HALF_WINDOW) a--;
+        while (b < count - 1 && s[b + 1].time - s[i].time <= HALF_WINDOW) b++;
+        n = b - a + 1;
+        if (n < 5 || s[i].time - s[a].time < HALF_WINDOW / 2 || s[b].time - s[i].time < HALF_WINDOW / 2) continue;
+        auto energy = [&](int k) { return 0.5 * s[k].speed * s[k].speed + 9.81 * (s[k].height - s[i].height); };
+        for (int k = a; k <= b; k++) meanT += s[k].time - s[i].time, meanE += energy(k);
+        meanT /= n, meanE /= n;
+        double up = 0, down = 0;
+        for (int k = a; k <= b; k++) {
+            double t = s[k].time - s[i].time - meanT;
+            up += t * (energy(k) - meanE), down += t * t;
+        }
+        if (down <= 0) continue;
+        double power = mass * up / down;
+        size_t bin = (size_t)(s[i].rpm / BIN);
+        if (power <= 0 || bin >= bins.size()) continue;
+        bins[bin].power += power, bins[bin].omega += s[i].rpm / RPM, bins[bin].speed += s[i].speed, bins[bin].n++;
+    }
+    std::vector<Point> out;
+    for (auto& b : bins) {
+        if (!b.n) continue;
+        float power = (float)(b.power / b.n), omega = (float)(b.omega / b.n);
+        out.push_back({omega * RPM, power, power / omega, (float)(b.speed / b.n)});
+    }
+    return out;
+}
+
+// What the air takes: at the same revs the engine gives the same power in any gear, but in a higher gear the car is faster
+// and more of it goes into the air. The two highest gears are used, as grip is no limit there. 0 when they don't tell.
+inline float DragOf(const Gears& gears) {
+    const std::vector<Point>*high = nullptr, *low = nullptr;
+    int highGear = 0, lowGear = 0;
+    for (auto& [gear, curve] : gears) if (gear > highGear) highGear = gear, high = &curve;
+    for (auto& [gear, curve] : gears) if (gear < highGear && gear > lowGear) lowGear = gear, low = &curve;
+    if (lowGear < 2) return 0;
+    std::vector<float> found;
+    for (auto& a : *low)
+        for (auto& b : *high) {
+            float air = b.speed * b.speed * b.speed - a.speed * a.speed * a.speed;
+            if (std::fabs(a.rpm - b.rpm) < BIN / 2 && air > 15000) found.push_back((a.power - b.power) / air);
+        }
+    if (found.size() < 4) return 0;
+    std::sort(found.begin(), found.end());
+    float drag = found[found.size() / 2];
+    return drag > DRAG / 2 && drag < DRAG * 2 ? drag : 0;
+}
+
+// Makes the curve and the peaks out of the pulls.
+inline void Build(Result& r, float drag) {
+    r.drag = drag;
+    r.curve.clear();
+    r.peakPower = r.peakPowerRpm = r.peakTorque = r.peakTorqueRpm = 0;
+    // Lost grip only ever lowers what a gear shows. So for each stretch of revs: the average of the gears close to the best.
+    std::vector<std::vector<Point>> bins(100);
+    for (auto& [gear, curve] : r.gears)
+        for (Point p : curve) {
+            p.power += drag * p.speed * p.speed * p.speed;
+            size_t bin = (size_t)(p.rpm / BIN);
+            if (bin < bins.size()) bins[bin].push_back(p);
+        }
+    std::vector<Point> raw;
+    for (auto& bin : bins) {
+        float best = 0, n = 0;
+        for (auto& p : bin) best = std::max(best, p.power);
+        Point sum{};
+        for (auto& p : bin) if (p.power >= best * 0.93f) sum.rpm += p.rpm, sum.power += p.power, sum.speed += p.speed, n++;
+        if (n) raw.push_back({sum.rpm / n, sum.power / n, 0, sum.speed / n});
+    }
+    for (size_t i = 0; i < raw.size(); i++) {
+        Point p = raw[i];
+        if (i > 0 && i + 1 < raw.size()) p.power = (raw[i - 1].power + 2 * raw[i].power + raw[i + 1].power) / 4;
+        p.torque = p.power / (p.rpm / RPM);
+        if (p.power > r.peakPower) r.peakPower = p.power, r.peakPowerRpm = p.rpm;
+        if (p.torque > r.peakTorque) r.peakTorque = p.torque, r.peakTorqueRpm = p.rpm;
+        r.curve.push_back(p);
+    }
+    r.valid = (int)r.curve.size() >= LEAST_POINTS;
+    if (!r.valid) r.curve.clear(), r.peakPower = r.peakPowerRpm = r.peakTorque = r.peakTorqueRpm = 0;
+}
+
+// The last two runs of a car. Both always use the same drag, or a change in it would look like a change in power.
+struct Runs {
+    Result last, before;
+    bool hasLast = false, hasBefore = false;
+
+    float Drag() const {
+        float a = hasLast ? DragOf(last.gears) : 0, b = hasBefore ? DragOf(before.gears) : 0;
+        return a && b ? (a + b) / 2 : a ? a : b ? b : DRAG;
+    }
+    void Rebuild() {
+        float drag = Drag();
+        if (hasLast) Build(last, drag);
+        if (hasBefore) Build(before, drag);
+    }
+    void Add(const Result& r) {
+        if (hasLast) before = last, hasBefore = true;
+        last = r, hasLast = true;
+        Rebuild();
+    }
+};
+
+class Run {
+public:
+    State state = IDLE;
+    Result result;
+    float redline = 0;
+    float ratios[12] = {}; // the gearbox's, by gear, 0 when not known
+
+    void Arm() { state = STOPPING, samples.clear(), result = {}; }
+    void Cancel() { state = IDLE, samples.clear(); }
+    bool Active() const { return state == STOPPING || state == READY || state == RUNNING; }
+    double Seconds() const { return samples.empty() ? 0 : samples.back().time - start; }
+    size_t Count() const { return samples.size(); }
+
+    // Every frame while active. True when the run has just ended.
+    bool Feed(const Sample& s, float mass) {
+        if (state == STOPPING && s.speed < 0.3f) state = READY;
+        else if (state == READY && s.speed > 0.5f) {
+            state = RUNNING, start = s.time, best = mark = s.speed, bestTime = s.time;
+            half = full = 0;
+        }
+        if (state != RUNNING) return false;
+        samples.push_back(s);
+        float t = (float)(s.time - start);
+        if (!half && s.speed >= 50 / KMH) half = t;
+        if (!full && s.speed >= 100 / KMH) full = t;
+        if (s.speed > mark + 0.3f) mark = s.speed, bestTime = s.time;
+        if (s.speed > best) best = s.speed;
+        // Braking or a crash, no more speed to gain, or long enough.
+        if (s.speed > best - 2 && s.time - bestTime < 3 && t < 60) return false;
+        Finish(mass);
+        return true;
+    }
+
+private:
+    std::vector<Sample> samples;
+    double start = 0, bestTime = 0;
+    float best = 0, mark = 0, half = 0, full = 0;
+
+    void Finish(float mass) {
+        result = {};
+        result.mass = mass, result.redline = redline;
+        result.to50 = half, result.to100 = full, result.topSpeed = best;
+        // Without the slip check when that leaves nothing, as for a gearbox without fixed gears.
+        for (bool check : {true, false}) {
+            Pulls(mass, check);
+            Build(result, DRAG);
+            if (result.valid) break;
+        }
+        if (!result.valid) result.gears.clear();
+        state = result.valid || half ? DONE : TOO_SHORT;
+        samples.clear();
+    }
+
+    // The revs for each m/s of these samples, near the lowest. 0 when there are too few.
+    float LowRatio(size_t from, size_t to) const {
+        std::vector<float> all;
+        for (size_t k = from; k < to; k++) if (samples[k].speed > 3 && samples[k].rpm > 0) all.push_back(samples[k].rpm / samples[k].speed);
+        if (all.size() < 5) return 0;
+        std::sort(all.begin(), all.end());
+        return all[all.size() / 10];
+    }
+
+    // Each gear's pull, up to the highest speed: what comes after is lifting off.
+    void Pulls(float mass, bool checkSlip) {
+        result.gears.clear();
+        // Revs for each m/s without slip, by gear. The wheels can spin all through a low gear, so with the gearbox's ratios
+        // known, the gear that slips least tells it for all.
+        float grip[12] = {}, least = 0;
+        for (size_t i = 0; checkSlip && i < samples.size();) {
+            size_t j = i;
+            while (j < samples.size() && samples[j].gear == samples[i].gear && !samples[j].shifting) j++;
+            if (j == i) { i++; continue; }
+            int gear = samples[i].gear;
+            float low = LowRatio(i, j);
+            if (gear > 0 && gear < 12 && ratios[gear] > 0 && low > 0 && (!least || low / ratios[gear] < least)) least = low / ratios[gear];
+            i = j;
+        }
+        for (int gear = 1; gear < 12; gear++) grip[gear] = least * std::max(0.0f, ratios[gear]);
+        for (size_t i = 0; i < samples.size();) {
+            size_t j = i;
+            while (j < samples.size() && samples[j].gear == samples[i].gear && !samples[j].shifting) j++;
+            if (j == i) { i++; continue; }
+            size_t from = i, to = j;
+            i = j;
+            int gear = samples[from].gear;
+            if (gear < 1 || gear > 11) continue;
+            double settled = samples[from].time + (from ? SETTLE : 0.0);
+            while (from < to && samples[from].time < settled) from++;
+            size_t peak = from;
+            for (size_t k = from; k < to; k++) if (samples[k].speed > samples[peak].speed) peak = k;
+            if (to <= from || peak <= from) continue;
+            to = peak + 1;
+            if (checkSlip) {
+                // Only the last stretch without slip is kept.
+                float most = (grip[gear] > 0 ? grip[gear] : LowRatio(from, to)) * SLIP;
+                if (most <= 0) continue;
+                size_t start = to;
+                while (start > from && samples[start - 1].speed > 1 && samples[start - 1].rpm / samples[start - 1].speed <= most) start--;
+                from = start;
+            }
+            if (to - from < 5) continue;
+            auto curve = CurveOf(&samples[from], (int)(to - from), mass);
+            if (curve.size() >= 2) result.gears.push_back({gear, curve});
+        }
+    }
+};
+
+// The power of the last moments, for the HUD. The same slope as in the graph, so it lags by about a sixth of a second.
+class PowerMeter {
+public:
+    float power = 0, torque = 0;
+
+    void Clear() { samples.clear(), power = torque = 0; }
+    void Feed(const Sample& s, float mass, float drag) {
+        if (!samples.empty() && s.time - samples.back().time > 0.5) samples.clear();
+        samples.push_back(s);
+        while (samples.size() > 1 && s.time - samples.front().time > 2 * HALF_WINDOW) samples.erase(samples.begin());
+        double n = (double)samples.size(), meanT = 0, meanE = 0, up = 0, down = 0;
+        auto energy = [&](const Sample& k) { return 0.5 * k.speed * k.speed + 9.81 * (k.height - s.height); };
+        for (auto& k : samples) meanT += k.time - s.time, meanE += energy(k);
+        meanT /= n, meanE /= n;
+        for (auto& k : samples) {
+            double t = k.time - s.time - meanT;
+            up += t * (energy(k) - meanE), down += t * t;
+        }
+        // Under 2 m/s it's nothing worth reading. Rolling and braking come out as none.
+        float now = n >= 5 && down > 0 && s.speed > 2 ? std::max(0.0f, (float)(mass * up / down) + drag * s.speed * s.speed * s.speed) : 0;
+        power += (now - power) * 0.25f;
+        torque = s.rpm > 300 ? power / (s.rpm / RPM) : 0;
+    }
+
+private:
+    std::vector<Sample> samples;
+};
+
+} // namespace dyno
