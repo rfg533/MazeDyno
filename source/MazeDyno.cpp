@@ -1,11 +1,15 @@
 // Maze Dyno by maze179, a ViceHook plugin for GTA VI build 1.0.2.1.
 //
-// An app on the in-game phone that measures the car you drive: a pull from standing gives its power and torque over the
-// revs and its 0 to 50 and 0 to 100 km/h times. Nothing in the game or the save is changed.
+// An app on the in-game phone that measures the car you drive: a pull from standing and the braking after it give its power
+// and torque over the revs, its times and its braking distance. Nothing in the game or the save is changed.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <xinput.h>
+#include <winhttp.h>
+#include <bcrypt.h>
+#include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -13,11 +17,12 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 #include "natives.h"
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "0.3.1"
+#define MOD_VERSION "0.4.0"
 
 namespace {
 
@@ -28,6 +33,8 @@ constexpr uint64_t ICON = 0x7F76BAFA77B67264ull; // the game's grey placeholder
 bool g_open = false;   // our app is on the phone. All of these: script thread only
 bool g_select = false; // the player chose our tile, or pressed select in our app
 int g_page = 0, g_row = 0; // the page, and the row on the HUD page
+int g_action = screens::ACT_RUN; // on the other pages
+std::atomic<bool> g_looked{false}; // the phone's screen has been looked for
 screens::Hud g_hud;
 dyno::PowerMeter g_meter;
 dyno::Run g_run;
@@ -52,6 +59,8 @@ void LogLine(const char* mode, const char* fmt, ...) {
     fputc('\n', f);
     fclose(f);
 }
+
+#include "Update.h"
 
 // The HUD's settings are kept in MazeDyno.ini.
 void LoadHud() {
@@ -114,11 +123,20 @@ void OnPhoneSelect(const char*, const char* json, void*) {
 // Script thread. The pad's buttons come here too.
 void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     if (!g_open || wasDown || isUp) return;
+    int page = g_page;
     if (key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT) g_page = std::max(g_page - 1, 0);
     if (key == VK_RIGHT || key == VK_GAMEPAD_DPAD_RIGHT) g_page = std::min(g_page + 1, screens::PAGES - 1);
-    if (g_page != 2) return;
-    if (key == VK_UP || key == VK_GAMEPAD_DPAD_UP) g_row = (g_row + screens::HUD_ROWS - 1) % screens::HUD_ROWS;
-    if (key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) g_row = (g_row + 1) % screens::HUD_ROWS;
+    if (page != g_page) g_action = screens::ACT_RUN;
+    int step = key == VK_UP || key == VK_GAMEPAD_DPAD_UP ? -1 : key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN ? 1 : 0;
+    if (!step) return;
+    if (g_page == screens::PAGE_HUD) {
+        g_row = (g_row + screens::HUD_ROWS + step) % screens::HUD_ROWS;
+        return;
+    }
+    auto it = g_runs.find(g_shown);
+    screens::Update news = UpdateNews();
+    do g_action = (g_action + screens::ACTIONS + step) % screens::ACTIONS;
+    while (!screens::Applies(g_action, g_page, g_run.state, it == g_runs.end() ? nullptr : &it->second, news));
 }
 
 Vehicle DrivenCar() {
@@ -165,6 +183,8 @@ void LogRun(const dyno::Result& r, uint32_t model, double game, double clock) {
     LogLine("a", "Run: car %08X, mass %.0f kg, redline %.0f rpm, graph %s.", model, r.mass, r.redline, r.valid ? "yes" : "no");
     LogLine("a", "  %.0f hp at %.0f rpm, %.0f Nm at %.0f rpm, 0-50 in %.2f s, 0-100 in %.2f s, fastest %.0f km/h, %.2f s of game time in %.2f s.",
             r.peakPower / dyno::HP, r.peakPowerRpm, r.peakTorque, r.peakTorqueRpm, r.to50, r.to100, r.topSpeed * dyno::KMH, game, clock);
+    LogLine("a", "  100-200 in %.2f s, quarter mile in %.2f s at %.0f km/h, braking 100-0 in %.1f m and %.2f s.",
+            r.from100To200, r.quarter, r.quarterSpeed * dyno::KMH, r.brakeDistance, r.brakeTime);
     auto points = [](std::string line, const std::vector<dyno::Point>& curve) {
         for (auto& p : curve) {
             char text[64];
@@ -179,8 +199,13 @@ void LogRun(const dyno::Result& r, uint32_t model, double game, double clock) {
 
 // ---- The kept runs ----
 //
-// MazeDyno.runs is text: "car MODEL", then for each run "run MASS REDLINE TO50 TO100 TOP" (the newest first) and its
-// "gear N RPM POWER SPEED ..." lines. The curves are made again from these.
+// MazeDyno.runs is text: "car MODEL", then for each run "run MASS REDLINE TO50 TO100 TOP 100TO200 QUARTER ITS_SPEED
+// BRAKE_DISTANCE BRAKE_TIME" (the newest first) and its "gear N RPM POWER SPEED ..." lines. The baseline is the same with
+// "base" and "bgear". The curves are made again from these. 0.3 wrote only the first five numbers, and reads only those.
+
+constexpr float dyno::Result::* NUMBERS[] = {&dyno::Result::mass, &dyno::Result::redline, &dyno::Result::to50, &dyno::Result::to100, &dyno::Result::topSpeed,
+    &dyno::Result::from100To200, &dyno::Result::quarter, &dyno::Result::quarterSpeed, &dyno::Result::brakeDistance, &dyno::Result::brakeTime};
+constexpr float MOST[] = {1e6f, 1e5f, 100, 100, 1000, 100, 100, 1000, 1000, 100};
 
 void SaveRuns() {
     std::string path = PathNextToPlugin(".runs"), fresh = path + ".new";
@@ -192,15 +217,19 @@ void SaveRuns() {
     fprintf(f, "MazeDyno 1\n");
     for (auto& [model, runs] : g_runs) {
         fprintf(f, "car %08X\n", model);
-        for (const dyno::Result* r : {runs.hasLast ? &runs.last : nullptr, runs.hasBefore ? &runs.before : nullptr}) {
-            if (!r) continue;
-            fprintf(f, "run %.6g %.6g %.6g %.6g %.6g\n", r->mass, r->redline, r->to50, r->to100, r->topSpeed);
-            for (auto& [gear, curve] : r->gears) {
-                fprintf(f, "gear %d", gear);
+        auto write = [&](const dyno::Result& r, const char* run, const char* pull) {
+            fprintf(f, "%s", run);
+            for (float dyno::Result::* v : NUMBERS) fprintf(f, " %.9g", r.*v);
+            fputc('\n', f);
+            for (auto& [gear, curve] : r.gears) {
+                fprintf(f, "%s %d", pull, gear);
                 for (auto& p : curve) fprintf(f, " %.6g %.6g %.6g", p.rpm, p.power, p.speed);
                 fputc('\n', f);
             }
-        }
+        };
+        if (runs.hasLast) write(runs.last, "run", "gear");
+        if (runs.hasBefore) write(runs.before, "run", "gear");
+        if (runs.hasBase) write(runs.base, "base", "bgear");
     }
     bool ok = !ferror(f);
     ok &= fclose(f) == 0;
@@ -217,17 +246,29 @@ void LoadRuns() {
     auto sane = [](float v, float most) { return std::isfinite(v) && v >= 0 && v <= most; };
     while (known && fgets(line, sizeof(line), f)) {
         unsigned model = 0;
-        dyno::Result read;
+        bool base = !strncmp(line, "base ", 5);
         if (sscanf_s(line, "car %x", &model) == 1) {
             runs = &g_runs[model], r = nullptr;
-        } else if (runs && sscanf_s(line, "run %f %f %f %f %f", &read.mass, &read.redline, &read.to50, &read.to100, &read.topSpeed) == 5) {
+        } else if (runs && (base || !strncmp(line, "run ", 4))) {
+            dyno::Result read;
+            char* at = line + (base ? 5 : 4);
+            int count = 0;
+            bool ok = true;
+            for (; count < 10; count++) {
+                char* end = at;
+                float v = strtof(at, &end);
+                if (end == at) break;
+                ok &= sane(v, MOST[count]);
+                read.*NUMBERS[count] = v, at = end;
+            }
             r = nullptr;
-            if (runs->hasBefore || !sane(read.mass, 1e6f) || !sane(read.redline, 1e5f) || !sane(read.to50, 100) || !sane(read.to100, 100) || !sane(read.topSpeed, 1000)) continue;
-            if (runs->hasLast) r = &runs->before, runs->hasBefore = true;
+            if (!ok || count < 5 || (base ? runs->hasBase : runs->hasBefore)) continue;
+            if (base) r = &runs->base, runs->hasBase = true;
+            else if (runs->hasLast) r = &runs->before, runs->hasBefore = true;
             else r = &runs->last, runs->hasLast = true;
             *r = read;
-        } else if (r && !strncmp(line, "gear ", 5)) {
-            char* at = line + 5;
+        } else if (r && !strncmp(line, r == &runs->base ? "bgear " : "gear ", r == &runs->base ? 6 : 5)) {
+            char* at = line + (r == &runs->base ? 6 : 5);
             int gear = (int)strtol(at, &at, 10);
             std::vector<dyno::Point> curve;
             while (curve.size() < 100) {
@@ -252,10 +293,32 @@ void LoadRuns() {
     }
 }
 
+// The first look for the phone's screen goes through the whole game and takes over half a second. Here it holds no frame up.
+DWORD WINAPI LookThread(void* self) {
+    phoneScreenOpen();
+    g_looked = true;
+    FreeLibraryAndExitThread((HMODULE)self, 0);
+}
+
+void Look() {
+    HMODULE self = nullptr;
+    HANDLE thread = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&LookThread, &self) && !(thread = CreateThread(nullptr, 0, LookThread, self, 0, nullptr))) FreeLibrary(self);
+    if (thread) CloseHandle(thread);
+    else phoneScreenOpen(), g_looked = true;
+}
+
 void ScriptMain() {
-    LARGE_INTEGER rate, begin, ready;
+    LARGE_INTEGER rate, begin;
     QueryPerformanceFrequency(&rate);
     QueryPerformanceCounter(&begin);
+    auto since = [&] {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        double ms = (now.QuadPart - begin.QuadPart) * 1000.0 / rate.QuadPart;
+        begin = now;
+        return ms;
+    };
     LogLine("w", "Maze Dyno " MOD_VERSION);
     g_vise = GetModuleHandleW(L"vise_core.dll") != nullptr;
 #ifdef DYNO_TEST_VISE
@@ -269,8 +332,11 @@ void ScriptMain() {
     if (!eventSubscribe(g_module, "phone_select", OnPhoneSelect, nullptr)) LogLine("a", "No phone_select event.");
     LoadHud();
     LoadRuns();
+    double files = since();
     if (!g_vise) phoneFocusedApp();
-    phoneScreenOpen();
+    Look();
+    while (!g_looked) WAIT(0);
+    double phoneTook = since();
     int logo = createTexture(PathNextToPlugin(".png").c_str());
     int name = layerBegin(0);
     screens::NamePage();
@@ -278,17 +344,17 @@ void ScriptMain() {
     int app = layerBegin(0);
     layerEnd();
     int presses = ReadPresses();
-    QueryPerformanceCounter(&ready);
-    LogLine("a", "Ready in %.1f ms. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", (ready.QuadPart - begin.QuadPart) * 1000.0 / rate.QuadPart, logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
+    StartUpdateCheck();
+    LogLine("a", "Ready: %.1f ms for files, %.1f ms beside the game for the phone, %.1f ms for the rest. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", files, phoneTook, since(), logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
     double worked = 0, most = 0;
     int frames = 0, reports = 0;
 
     double time = 0;
     ULONGLONG doneAt = 0, drawnAt = 0, runClock = 0;
-    int up = 0, phoneOpens = 0;
+    int up = 0, phoneOpens = 0, toldNews = screens::NEWS_NONE;
     bool wasOpen = false, loggedCar = false;
     Vehicle runCar, meterCar;
-    uint32_t model = 0;
+    uint32_t model = 0, runModel = 0;
     for (;; WAIT(0)) {
         // How long a frame of ours takes, for the log.
         struct Timer {
@@ -333,12 +399,27 @@ void ScriptMain() {
             LogLine("a", "First car %08X: %.0f rpm, idle %.0f, redline %.0f, gear %d, %.1f m/s, frame %.4f s.", model, live.rpm, live.idle, live.redline, live.gear, live.speed, step);
         }
 
+        screens::Update news = UpdateNews();
+        if (news.state != toldNews && car.valid()) {
+            toldNews = news.state;
+            if (news.state == screens::NEWS_OUT) showNotification(("Maze Dyno " + std::string(news.tag) + " is out. Open the app on your phone to get it.").c_str());
+            if (news.state == screens::NEWS_READY) showNotification(("Maze Dyno " + std::string(news.tag) + " is ready. It starts with the next game.").c_str());
+        }
+
+        bool endNow = false; // the braking part, the pull is kept
         if (g_select) {
             g_select = false;
             if (!g_open) g_open = true, LogLine("a", "App opened.");
-            else if (g_page == 2) g_hud.Choose(g_row), SaveHud(), LogLine("a", "HUD: row %d chosen, now %s.", g_row, g_hud.on ? "on" : "off");
+            else if (g_page == screens::PAGE_HUD) g_hud.Choose(g_row), SaveHud(), LogLine("a", "HUD: row %d chosen, now %s.", g_row, g_hud.on ? "on" : "off");
+            else if (g_run.state == dyno::BRAKING) endNow = true;
             else if (g_run.Active()) g_run.Cancel();
-            else if (car.valid()) g_run.Arm(), runCar = car, g_page = 0;
+            else if (g_action == screens::ACT_LOAD && news.state == screens::NEWS_OUT) TakeUpdate();
+            else if (g_action == screens::ACT_SKIP && news.state == screens::NEWS_OUT) SkipUpdate();
+            else if (g_action == screens::ACT_KEEP) {
+                auto it = g_runs.find(g_shown);
+                if (it != g_runs.end()) it->second.ChangeBase(), SaveRuns(), LogLine("a", "Baseline of %08X %s.", g_shown, it->second.hasBase ? "kept" : "removed");
+            } else if (car.valid()) g_run.Arm(), runCar = car, g_page = screens::PAGE_LIVE;
+            if (g_action != screens::ACT_KEEP) g_action = screens::ACT_RUN;
         }
         // One sample for the run and for the HUD's live power. No time passes while the game is paused.
         float mass = 0;
@@ -353,27 +434,32 @@ void ScriptMain() {
         meterCar = car;
         if (measure && g_hud.on) g_meter.Feed(sample, mass);
         if (g_run.Active()) {
-            if (!car.valid() || car != runCar) g_run.Cancel();
-            else if (measure) {
+            bool ended = false;
+            double seconds = g_run.Seconds();
+            if (!car.valid() || car != runCar) {
+                if (g_run.state == dyno::BRAKING) endNow = true;
+                else g_run.Cancel();
+            } else if (measure && !endNow) {
                 dyno::State before = g_run.state;
                 g_run.redline = live.redline;
-                for (int gear = 1; gear < 12 && before != dyno::RUNNING; gear++) {
+                for (int gear = 1; gear < 12 && before != dyno::RUNNING && before != dyno::BRAKING; gear++) {
                     float ratio = 0;
                     g_run.ratios[gear] = vehicleHandlingGet(car, VH_HANDLING_GEAR_RATIO(gear), &ratio) && std::isfinite(ratio) && ratio > 0 ? ratio : 0;
                 }
-                double seconds = g_run.Seconds();
-                bool ended = g_run.Feed(sample, mass);
-                if (before == dyno::READY && g_run.state == dyno::RUNNING) runClock = clock;
-                if (ended) {
-                    doneAt = clock;
-                    if (g_run.state == dyno::DONE) {
-                        g_runs[model].Add(g_run.result);
-                        SaveRuns();
-                        g_run.result = g_runs[model].last;
-                        g_page = 1;
-                    }
-                    LogRun(g_run.result, model, seconds, (clock - runClock) / 1000.0);
+                ended = g_run.Feed(sample, mass);
+                if (before == dyno::READY && g_run.state == dyno::RUNNING) runClock = clock, runModel = model;
+            }
+            if (endNow) g_run.EndBraking(), ended = true;
+            if (ended) {
+                doneAt = clock;
+                if (g_run.state == dyno::DONE) {
+                    g_runs[runModel].Add(g_run.result);
+                    SaveRuns();
+                    g_run.result = g_runs[runModel].last;
+                    if (g_page != screens::PAGE_TIMES) g_page = screens::PAGE_GRAPH;
+                    g_action = screens::ACT_RUN;
                 }
+                LogRun(g_run.result, runModel, seconds, (clock - runClock) / 1000.0);
             }
         }
         if (g_run.Active() || (doneAt && clock - doneAt < 6000)) screens::Strip(live, g_run.state, g_run.result, g_run.Seconds(), WindowShape());
@@ -388,9 +474,10 @@ void ScriptMain() {
             auto it = g_runs.find(g_shown);
             const dyno::Runs* runs = it == g_runs.end() ? nullptr : &it->second;
             layerBegin(app);
-            if (g_page == 0) screens::LivePage(logo, live, g_run.state);
-            else if (g_page == 2) screens::HudPage(logo, g_hud, g_row);
-            else screens::GraphPage(logo, runs ? &runs->last : nullptr, runs && runs->hasBefore ? &runs->before : nullptr, g_run.state);
+            if (g_page == screens::PAGE_LIVE) screens::LivePage(logo, live, g_run.state, g_action, news);
+            else if (g_page == screens::PAGE_HUD) screens::HudPage(logo, g_hud, g_row);
+            else if (g_page == screens::PAGE_TIMES) screens::TimesPage(logo, runs, g_run.state, g_action, news);
+            else screens::GraphPage(logo, runs, g_run.state, g_action, news);
             layerEnd();
         }
         int want = g_open ? app : focus ? name : 0;
@@ -410,6 +497,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         scriptRegister(module, ScriptMain);
         keyboardHandlerRegister(OnKey);
     } else if (reason == DLL_PROCESS_DETACH) {
+        g_updateStop = true;
         keyboardHandlerUnregister(OnKey);
         scriptUnregister(module);
     }

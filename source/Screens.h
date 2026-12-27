@@ -47,7 +47,7 @@ inline void Back(int logo) {
 }
 
 // What the player chose on the HUD page.
-constexpr int PAGES = 3;
+enum Page { PAGE_LIVE, PAGE_GRAPH, PAGE_TIMES, PAGE_HUD, PAGES };
 enum HudItem { HUD_REVS, HUD_SPEED, HUD_POWER, HUD_TORQUE, HUD_BEST, HUD_ITEMS };
 constexpr const char* HUD_NAMES[HUD_ITEMS] = {"Revs and gear", "Speed", "Live power", "Live torque", "Last result"};
 constexpr const char* HUD_KEYS[HUD_ITEMS] = {"RevsAndGear", "Speed", "LivePower", "LiveTorque", "LastResult"};
@@ -66,16 +66,49 @@ struct Hud {
     }
 };
 
-inline void Foot(int page, const char* action) {
+// Two small arrows when up and down choose between several actions.
+inline void Foot(int page, const char* action, bool several = false) {
     Card(28, 880, 456, 62);
-    Text(action, 256, 894, 30, TEAL, 1);
+    Text(action, several ? 240.0f : 256.0f, 894, 30, TEAL, 1);
+    for (int i = 0; several && i < 2; i++) {
+        float y = i ? 917.0f : 905.0f, tip = i ? 12.0f : -12.0f;
+        float xy[6] = {446 / 512.0f, y / 1024, 470 / 512.0f, y / 1024, 458 / 512.0f, (y + tip) / 1024};
+        drawPoly(xy, 3, SOFT_PINK);
+    }
     for (int i = 0; i < PAGES; i++) Box(218 + i * 28.0f, 962, 20, 6, i == page ? PINK : EDGE);
     Text("<", 60, 948, 30, SOFT, 1);
     Text(">", 452, 948, 30, SOFT, 1);
 }
 
-inline const char* ActionText(dyno::State s) {
-    return s == dyno::STOPPING || s == dyno::READY || s == dyno::RUNNING ? "Select: cancel" : s == dyno::DONE || s == dyno::TOO_SHORT ? "Select: run again" : "Select: start a run";
+// What select does on the pages about runs. Up and down go through those that apply now.
+enum Action { ACT_RUN, ACT_KEEP, ACT_LOAD, ACT_SKIP, ACTIONS };
+
+// The newer version, as far as the pages need to know. TAG is without the v.
+enum News { NEWS_NONE, NEWS_OUT, NEWS_LOADING, NEWS_READY, NEWS_FAILED };
+struct Update {
+    int state = NEWS_NONE;
+    char tag[24] = {};
+    float share = 0;
+};
+
+inline bool Applies(int action, int page, dyno::State s, const dyno::Runs* runs, const Update& update) {
+    if (action == ACT_RUN) return true;
+    if (s == dyno::STOPPING || s == dyno::READY || s == dyno::RUNNING || s == dyno::BRAKING) return false;
+    if (action == ACT_KEEP) return (page == PAGE_GRAPH || page == PAGE_TIMES) && runs && runs->hasLast;
+    return page == PAGE_LIVE && update.state == NEWS_OUT;
+}
+
+inline void ActionFoot(int page, int action, dyno::State s, const dyno::Runs* runs, const Update& update) {
+    char text[64];
+    bool several = false;
+    for (int i = ACT_RUN + 1; i < ACTIONS; i++) several |= Applies(i, page, s, runs, update);
+    if (!Applies(action, page, s, runs, update)) action = ACT_RUN;
+    if (action == ACT_KEEP) snprintf(text, sizeof(text), runs->LastIsBase() ? "Select: remove baseline" : "Select: keep as baseline");
+    else if (action == ACT_LOAD) snprintf(text, sizeof(text), "Select: download %s", update.tag);
+    else if (action == ACT_SKIP) snprintf(text, sizeof(text), "Select: skip %s", update.tag);
+    else snprintf(text, sizeof(text), "%s", s == dyno::BRAKING ? "Select: end here" : s == dyno::STOPPING || s == dyno::READY || s == dyno::RUNNING ? "Select: cancel" :
+                  s == dyno::DONE || s == dyno::TOO_SHORT ? "Select: run again" : "Select: start a run");
+    Foot(page, text, several);
 }
 
 inline const char* StateText(dyno::State s, bool inCar) {
@@ -84,6 +117,7 @@ inline const char* StateText(dyno::State s, bool inCar) {
     case dyno::STOPPING: return "Stop the car";
     case dyno::READY: return "Ready. Full throttle!";
     case dyno::RUNNING: return "Measuring. Brake to end";
+    case dyno::BRAKING: return "Now brake to a stop!";
     case dyno::DONE: return "Done. See the graph";
     case dyno::TOO_SHORT: return "Too short. Hold it longer";
     default: return "Find a long, flat road";
@@ -92,7 +126,7 @@ inline const char* StateText(dyno::State s, bool inCar) {
 
 inline void GearText(int gear, char (&out)[8]) { snprintf(out, sizeof(out), gear > 0 ? "%d" : gear < 0 ? "R" : "N", gear); }
 
-inline void LivePage(int logo, const Live& live, dyno::State state) {
+inline void LivePage(int logo, const Live& live, dyno::State state, int action, const Update& update) {
     Back(logo);
     // Rev counter: 240 degrees, 48 pieces.
     constexpr float CX = 256, CY = 400, OUTER = 196, INNER = 160;
@@ -122,9 +156,16 @@ inline void LivePage(int logo, const Live& live, dyno::State state) {
     Text(text, 374, 572, 62, WHITE, 1);
     Text("redline", 374, 642, 26, SOFT, 1, PLAIN);
     Text(StateText(state, live.inCar), 256, 738, 42, state == dyno::READY ? TEAL : SOFT_PINK, 1);
-    Text("Start from a standstill, hold full", 256, 796, 25, SOFT, 1, PLAIN);
-    Text("throttle, then brake.", 256, 826, 25, SOFT, 1, PLAIN);
-    Foot(0, ActionText(state));
+    const char *first = "From a standstill, hold full throttle.", *second = "Then brake hard to a stop.";
+    if (update.state != NEWS_NONE && !(state == dyno::STOPPING || state == dyno::READY || state == dyno::RUNNING || state == dyno::BRAKING)) {
+        const char* news[] = {"", "Version %s is out.", "Downloading version %s: %.0f%%", "Version %s is ready.", "Version %s didn't download."};
+        snprintf(text, sizeof(text), news[update.state], update.tag, update.share * 100);
+        first = text;
+        second = update.state == NEWS_OUT ? "Press up or down to choose it." : update.state == NEWS_LOADING ? "You can keep playing." : update.state == NEWS_READY ? "It starts with the next game." : "MazeDyno.log says why.";
+    }
+    Text(first, 256, 796, 25, SOFT, 1, PLAIN);
+    Text(second, 256, 826, 25, SOFT, 1, PLAIN);
+    ActionFoot(PAGE_LIVE, action, state, nullptr, update);
 }
 
 inline float Round(float v, float step) { return std::ceil(v / step) * step; }
@@ -140,20 +181,24 @@ inline void Curve(const dyno::Result& r, bool power, float x, float y, float w, 
 }
 
 // "+12" in teal when it got better, pink when it got worse.
-inline void Change(float now, float before, bool lessIsBetter, const char* format, float x, float y) {
-    if (now <= 0 || before <= 0) return;
+inline void Change(float d, bool lessIsBetter, const char* format, float x, float y) {
     char text[32];
-    float d = now - before;
     snprintf(text, sizeof(text), format, d);
     Text(text, x, y, 26, (lessIsBetter ? d <= 0 : d >= 0) ? TEAL : SOFT_PINK, 2);
 }
 
-inline void GraphPage(int logo, const dyno::Result* now, const dyno::Result* before, dyno::State state) {
+// Under the numbers: what they are compared with.
+inline void Against(const dyno::Runs& runs, const char* note) {
+    Text(runs.LastIsBase() ? "This run is the baseline." : note ? note : runs.hasBase ? "Compared with the baseline." : runs.hasBefore ? "Compared with the run before." : "For comparing runs. Results are kept.", 256, 838, 23, SOFT, 1, PLAIN);
+}
+
+inline void GraphPage(int logo, const dyno::Runs* runs, dyno::State state, int action, const Update& update) {
+    const dyno::Result *now = runs && runs->hasLast ? &runs->last : nullptr, *before = now ? runs->Other() : nullptr;
     Back(logo);
     if (!now) {
         Text("No run yet", 256, 420, 54, WHITE, 1);
         Text("Your power graph shows up here.", 256, 492, 27, SOFT, 1, PLAIN);
-        Foot(1, ActionText(state));
+        ActionFoot(PAGE_GRAPH, action, state, runs, update);
         return;
     }
     char text[80];
@@ -194,26 +239,68 @@ inline void GraphPage(int logo, const dyno::Result* now, const dyno::Result* bef
         Text("No graph from this run", 256, 330, 38, WHITE, 1);
         Text("Hold full throttle through a gear.", 256, 384, 24, SOFT, 1, PLAIN);
     }
-    struct Row { const char* name; float now, before; const char *format, *change; bool less; float rpm; };
-    const dyno::Result none{};
-    const dyno::Result& old = before ? *before : none;
+    dyno::Shared shared = before ? dyno::Compare(*now, *before) : dyno::Shared{};
+    struct Row { const char* name; float value; const char* format; bool compared; float change; const char* changed; bool less; };
     Row rows[] = {
-        {"Power", now->peakPower / dyno::HP, old.peakPower / dyno::HP, "%.0f hp", "%+.0f", false, now->peakPowerRpm},
-        {"Torque", now->peakTorque, old.peakTorque, "%.0f Nm", "%+.0f", false, now->peakTorqueRpm},
-        {"0-50 km/h", now->to50, old.to50, "%.2f s", "%+.2f", true, 0},
-        {"0-100 km/h", now->to100, old.to100, "%.2f s", "%+.2f", true, 0},
+        {"Power", now->peakPower / dyno::HP, "%.0f hp", shared.valid, shared.power / dyno::HP, "%+.0f", false},
+        {"Torque", now->peakTorque, "%.0f Nm", shared.valid, shared.torque, "%+.0f", false},
+        {"0-100 km/h", now->to100, "%.2f s", before && before->to100 > 0, before ? now->to100 - before->to100 : 0, "%+.2f", true},
+        {"1/4 mile", now->quarter, "%.2f s", before && before->quarter > 0, before ? now->quarter - before->quarter : 0, "%+.2f", true},
     };
     for (int i = 0; i < 4; i++) {
         float y = 586 + i * 60.0f;
         Text(rows[i].name, 40, y + 6, 30, SOFT_PINK);
-        if (rows[i].now > 0) snprintf(text, sizeof(text), rows[i].format, rows[i].now);
+        if (rows[i].value > 0) snprintf(text, sizeof(text), rows[i].format, rows[i].value);
         else snprintf(text, sizeof(text), "-");
         Text(text, 372, y, 40, WHITE, 2);
-        Change(rows[i].now, rows[i].before, rows[i].less, rows[i].change, 474, y + 10);
+        if (rows[i].value > 0 && rows[i].compared) Change(rows[i].change, rows[i].less, rows[i].changed, 474, y + 10);
         Box(40, y + 53, 434, 1.5f, 0x5A2A80FF);
     }
-    Text(before ? "Compared with this car's run before." : "For comparing runs. Results are kept.", 256, 838, 23, SOFT, 1, PLAIN);
-    Foot(1, ActionText(state));
+    const char* what = runs->hasBase ? "Baseline" : "Run before";
+    if (shared.valid) snprintf(text, sizeof(text), "%s compared over %.0f-%.0f rpm.", what, shared.low, shared.high);
+    else snprintf(text, sizeof(text), "%s: too few of the same revs.", what);
+    Against(*runs, before && now->valid && before->valid ? text : nullptr);
+    ActionFoot(PAGE_GRAPH, action, state, runs, update);
+}
+
+inline void TimesPage(int logo, const dyno::Runs* runs, dyno::State state, int action, const Update& update) {
+    const dyno::Result *now = runs && runs->hasLast ? &runs->last : nullptr, *before = now ? runs->Other() : nullptr;
+    Back(logo);
+    if (!now) {
+        Text("No run yet", 256, 420, 54, WHITE, 1);
+        Text("Your times show up here.", 256, 492, 27, SOFT, 1, PLAIN);
+        ActionFoot(PAGE_TIMES, action, state, runs, update);
+        return;
+    }
+    const dyno::Result none{};
+    const dyno::Result& old = before ? *before : none;
+    char end[48] = "Hold it for 402 m", brake[48] = "Brake hard from over 100 to a stop";
+    if (now->quarter > 0) snprintf(end, sizeof(end), "at %.0f km/h", now->quarterSpeed * dyno::KMH);
+    if (now->brakeDistance > 0) snprintf(brake, sizeof(brake), "in %.2f s", now->brakeTime);
+    struct Row { const char *name, *note; float value, before; const char *format, *change; bool less; };
+    Row rows[] = {
+        {"0-50 km/h", "", now->to50, old.to50, "%.2f s", "%+.2f", true},
+        {"0-100 km/h", now->to100 > 0 ? "" : "Get to 100 km/h", now->to100, old.to100, "%.2f s", "%+.2f", true},
+        {"100-200 km/h", now->from100To200 > 0 ? "" : "Get to 200 km/h", now->from100To200, old.from100To200, "%.2f s", "%+.2f", true},
+        {"1/4 mile", end, now->quarter, old.quarter, "%.2f s", "%+.2f", true},
+        {"Braking 100-0", brake, now->brakeDistance, old.brakeDistance, "%.1f m", "%+.1f", true},
+        {"Fastest", "", now->topSpeed * dyno::KMH, old.topSpeed * dyno::KMH, "%.0f km/h", "%+.0f", false},
+    };
+    char text[80];
+    for (int i = 0; i < 6; i++) {
+        float y = 190 + i * 106.0f;
+        Card(28, y, 456, 98);
+        bool note = rows[i].note[0] != 0;
+        Text(rows[i].name, 46, y + (note ? 16 : 30), 31, SOFT_PINK);
+        if (note) Text(rows[i].note, 46, y + 56, 20, SOFT, 0, PLAIN);
+        if (rows[i].value > 0) snprintf(text, sizeof(text), rows[i].format, rows[i].value);
+        else snprintf(text, sizeof(text), "-");
+        bool change = rows[i].value > 0 && rows[i].before > 0;
+        Text(text, 466, y + (change ? 8 : 24), 44, WHITE, 2);
+        if (change) Change(rows[i].value - rows[i].before, rows[i].less, rows[i].change, 466, y + 58);
+    }
+    Against(*runs, nullptr);
+    ActionFoot(PAGE_TIMES, action, state, runs, update);
 }
 
 inline void HudPage(int logo, const Hud& hud, int row) {
@@ -233,7 +320,7 @@ inline void HudPage(int logo, const Hud& hud, int row) {
         Box(390, y + 22, 70, 26, on ? 0x0E6F74FF : 0x17062AFF);
         Box(on ? 430.0f : 394.0f, y + 26, 26, 18, on ? WHITE : SOFT);
     }
-    Foot(2, row == HUD_ROWS - 1 ? "Select: move it" : "Select: on or off");
+    Foot(PAGE_HUD, row == HUD_ROWS - 1 ? "Select: move it" : "Select: on or off");
 }
 
 // The panel on the game's screen. It is as high as what the player chose.
