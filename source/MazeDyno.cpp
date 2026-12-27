@@ -22,7 +22,7 @@
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "0.5.0"
+#define MOD_VERSION "0.5.1"
 
 namespace {
 
@@ -34,6 +34,8 @@ bool g_open = false;   // our app is on the phone. All of these: script thread o
 bool g_select = false; // the player chose our tile, or pressed select in our app
 int g_page = 0, g_row = 0; // the page, and the row on the HUD page
 int g_action = screens::ACT_RUN; // on the pages about runs
+bool g_news = false; // the message about a newer version is up
+int g_answer = 0;
 int g_rankBy = screens::RANK_POWER, g_rankFirst = 0; // on the page with all cars
 dyno::Lights g_lights;
 screens::Callouts g_callouts;
@@ -134,6 +136,11 @@ void OnPhoneSelect(const char*, const char* json, void*) {
 // Script thread. The pad's buttons come here too.
 void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     if (!g_open || wasDown || isUp) return;
+    if (g_news) {
+        if (key == VK_UP || key == VK_GAMEPAD_DPAD_UP) g_answer = 0;
+        if (key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) g_answer = screens::NewsAnswers(g_update) - 1;
+        return;
+    }
     int page = g_page;
     if (key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT) g_page = std::max(g_page - 1, 0);
     if (key == VK_RIGHT || key == VK_GAMEPAD_DPAD_RIGHT) g_page = std::min(g_page + 1, screens::PAGES - 1);
@@ -152,7 +159,7 @@ void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     auto it = g_runs.find(g_shown);
     screens::Update news = UpdateNews();
     do g_action = (g_action + screens::ACTIONS + step) % screens::ACTIONS;
-    while (!screens::Applies(g_action, g_page, g_run.state, it == g_runs.end() ? nullptr : &it->second, news));
+    while (!screens::Applies(g_action, g_page, g_run.state, it == g_runs.end() ? nullptr : &it->second));
 }
 
 Vehicle DrivenCar() {
@@ -393,6 +400,8 @@ void ScriptMain() {
     Look();
     while (!g_looked) WAIT(0);
     double phoneTook = since();
+    FinishUpdate(OwnFiles());
+    screens::g_about = "Version " MOD_VERSION " by maze179";
     int logo = createTexture(PathNextToPlugin(".png").c_str());
     int name = layerBegin(0);
     screens::NamePage();
@@ -407,7 +416,7 @@ void ScriptMain() {
 
     double time = 0;
     ULONGLONG doneAt = 0, drawnAt = 0, runClock = 0;
-    int up = 0, phoneOpens = 0, toldNews = screens::NEWS_NONE;
+    int up = 0, phoneOpens = 0, toldNews = screens::NEWS_NONE, seenNews = screens::NEWS_NONE;
     bool wasOpen = false, loggedCar = false;
     Vehicle runCar, meterCar;
     uint32_t model = 0, runModel = 0;
@@ -462,16 +471,30 @@ void ScriptMain() {
             if (news.state == screens::NEWS_READY) showNotification(("Maze Dyno " + std::string(news.tag) + " is ready. It starts with the next game.").c_str());
         }
 
+        // The message comes when the app opens and at each new step. It stays away from a run. One with a question comes back
+        // until it is answered.
+        if (!g_open) {
+            g_news = false;
+            if (news.state == screens::NEWS_OUT || news.state == screens::NEWS_FAILED) seenNews = screens::NEWS_NONE;
+        } else if (news.state != seenNews && !g_run.Active()) {
+            seenNews = news.state, g_news = news.state != screens::NEWS_NONE, g_answer = 0;
+        }
+
         bool endNow = false; // the braking part, the pull is kept
         if (g_select) {
             g_select = false;
             if (!g_open) g_open = true, LogLine("a", "App opened.");
-            else if (g_page == screens::PAGE_HUD) g_hud.Choose(g_row), SaveHud(), LogLine("a", "Settings: row %d chosen, HUD %s.", g_row, g_hud.on ? "on" : "off");
+            else if (g_news) {
+                bool ask = screens::NewsAnswers(news.state) == 2;
+                if (ask && g_answer == 0) TakeUpdate();
+                else {
+                    if (ask) SkipUpdate();
+                    g_news = false;
+                }
+            } else if (g_page == screens::PAGE_HUD) g_hud.Choose(g_row), SaveHud(), LogLine("a", "Settings: row %d chosen, HUD %s.", g_row, g_hud.on ? "on" : "off");
             else if (g_page == screens::PAGE_RANK) g_rankBy = (g_rankBy + 1) % screens::RANK_KINDS, g_rankFirst = 0;
             else if (g_run.state == dyno::BRAKING) endNow = true;
             else if (g_run.Active()) g_run.Cancel(), g_callouts.Clear();
-            else if (g_action == screens::ACT_LOAD && news.state == screens::NEWS_OUT) TakeUpdate();
-            else if (g_action == screens::ACT_SKIP && news.state == screens::NEWS_OUT) SkipUpdate();
             else if (g_action == screens::ACT_KEEP) {
                 auto it = g_runs.find(g_shown);
                 if (it != g_runs.end()) it->second.ChangeBase(), SaveRuns(), LogLine("a", "Baseline of %08X %s.", g_shown, it->second.hasBase ? "kept" : "removed");
@@ -569,11 +592,12 @@ void ScriptMain() {
             auto it = g_runs.find(g_shown);
             const dyno::Runs* runs = it == g_runs.end() ? nullptr : &it->second;
             layerBegin(app);
-            if (g_page == screens::PAGE_LIVE) screens::LivePage(logo, live, g_run.state, g_action, news, g_hud.units);
+            if (g_news && news.state != screens::NEWS_NONE) screens::NewsPage(logo, news, g_answer);
+            else if (g_page == screens::PAGE_LIVE) screens::LivePage(logo, live, g_run.state, g_action, news, g_hud.units);
             else if (g_page == screens::PAGE_HUD) screens::HudPage(logo, g_hud, g_row);
-            else if (g_page == screens::PAGE_TIMES) screens::TimesPage(logo, runs, g_run.state, g_action, news, g_hud.units, live.inCar);
+            else if (g_page == screens::PAGE_TIMES) screens::TimesPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar);
             else if (g_page == screens::PAGE_RANK) screens::RankPage(logo, screens::Rank(g_runs, g_rankBy, g_hud.units, g_shown), g_rankBy, g_rankFirst, g_hud.units);
-            else screens::GraphPage(logo, runs, g_run.state, g_action, news, g_hud.units, live.inCar);
+            else screens::GraphPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar);
             layerEnd();
         }
         int want = g_open ? app : focus ? name : 0;

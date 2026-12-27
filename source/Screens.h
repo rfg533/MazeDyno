@@ -115,6 +115,10 @@ struct Hud {
     }
 };
 
+// Small print at the bottom of every page: the version and the author.
+inline const char* g_about = "";
+inline void About() { Text(g_about, 256, 988, 19, 0x9A86B8FF, 1, PLAIN); }
+
 // The big button at the bottom: what select does now. FULL is the filled one that starts a run. Two small arrows when up and
 // down choose between several actions.
 inline void Foot(int page, const char* action, bool several = false, bool full = false) {
@@ -138,36 +142,34 @@ inline void Foot(int page, const char* action, bool several = false, bool full =
         drawPoly(xy, 3, full ? WHITE : SOFT_PINK);
     }
     for (int i = 0; i < PAGES; i++) Box(256 - (int)PAGES * 14.0f + 4 + i * 28.0f, 970, 20, 6, i == page ? PINK : EDGE);
+    About();
     Text("<", 60, 954, 30, SOFT, 1);
     Text(">", 452, 954, 30, SOFT, 1);
 }
 
 // What select does on the pages about runs. Up and down go through those that apply now.
-enum Action { ACT_RUN, ACT_KEEP, ACT_LOAD, ACT_SKIP, ACTIONS };
+enum Action { ACT_RUN, ACT_KEEP, ACTIONS };
 
 // The newer version, as far as the pages need to know. TAG is without the v.
 enum News { NEWS_NONE, NEWS_OUT, NEWS_LOADING, NEWS_READY, NEWS_FAILED };
 struct Update {
     int state = NEWS_NONE;
-    char tag[24] = {};
+    char tag[24] = {}, mine[24] = {}; // and the version that runs now
     float share = 0;
 };
 
-inline bool Applies(int action, int page, dyno::State s, const dyno::Runs* runs, const Update& update) {
+inline bool Applies(int action, int page, dyno::State s, const dyno::Runs* runs) {
     if (action == ACT_RUN) return true;
     if (s == dyno::STOPPING || s == dyno::READY || s == dyno::RUNNING || s == dyno::BRAKING) return false;
-    if (action == ACT_KEEP) return (page == PAGE_GRAPH || page == PAGE_TIMES) && runs && runs->hasLast;
-    return page == PAGE_LIVE && update.state == NEWS_OUT;
+    return (page == PAGE_GRAPH || page == PAGE_TIMES) && runs && runs->hasLast;
 }
 
-inline void ActionFoot(int page, int action, dyno::State s, const dyno::Runs* runs, const Update& update, bool inCar) {
+inline void ActionFoot(int page, int action, dyno::State s, const dyno::Runs* runs, bool inCar) {
     char text[64];
     bool several = false;
-    for (int i = ACT_RUN + 1; i < ACTIONS; i++) several |= Applies(i, page, s, runs, update);
-    if (!Applies(action, page, s, runs, update)) action = ACT_RUN;
+    for (int i = ACT_RUN + 1; i < ACTIONS; i++) several |= Applies(i, page, s, runs);
+    if (!Applies(action, page, s, runs)) action = ACT_RUN;
     if (action == ACT_KEEP) snprintf(text, sizeof(text), runs->LastIsBase() ? "Remove baseline" : "Keep as baseline");
-    else if (action == ACT_LOAD) snprintf(text, sizeof(text), "Download %s", update.tag);
-    else if (action == ACT_SKIP) snprintf(text, sizeof(text), "Skip %s", update.tag);
     else if (s == dyno::BRAKING) snprintf(text, sizeof(text), "End here");
     else if (s == dyno::STOPPING || s == dyno::READY || s == dyno::RUNNING) snprintf(text, sizeof(text), "Cancel the run");
     else if (!inCar) snprintf(text, sizeof(text), "Get in a car to start");
@@ -186,6 +188,43 @@ inline const char* StateText(dyno::State s, bool inCar) {
     case dyno::TOO_SHORT: return "Too short. Hold it longer";
     default: return "Find a long, flat road";
     }
+}
+
+// ---- The message about a newer version, over the pages ----
+
+// How many answers it has. The first is Download or Try again, the second Ignore. Else there is only one, which closes it.
+inline int NewsAnswers(int state) { return state == NEWS_OUT || state == NEWS_FAILED ? 2 : 1; }
+
+inline void NewsPage(int logo, const Update& update, int answer) {
+    Back(logo);
+    char text[64];
+    Card(28, 200, 456, 470);
+    const char* title = update.state == NEWS_LOADING ? "Downloading" : update.state == NEWS_READY ? "Ready" : update.state == NEWS_FAILED ? "Download failed" : "New version";
+    Text(title, 256, 232, 50, update.state == NEWS_READY ? GREEN : update.state == NEWS_FAILED ? AMBER : SOFT_PINK, 1);
+    Text(update.tag, 256, 300, 130, WHITE, 1);
+    snprintf(text, sizeof(text), "You have %s", update.mine);
+    if (update.state != NEWS_LOADING) Text(text, 256, 448, 30, TEAL, 1);
+    const char *first = "Your results and settings", *second = "are kept.";
+    if (update.state == NEWS_LOADING) {
+        float share = std::clamp(update.share, 0.0f, 1.0f);
+        Box(60, 460, 392, 26, EDGE);
+        Box(62, 462, 388, 22, 0x17062AFF);
+        for (int i = 0; i < 40; i++) if ((i + 0.5f) / 40 <= share) Box(63 + i * 9.7f, 464, 8, 18, Sun((i + 0.5f) / 40));
+        first = "You can keep playing.", second = "";
+    } else if (update.state == NEWS_READY) first = "It starts when you", second = "start the game again.";
+    else if (update.state == NEWS_FAILED) first = "Nothing was changed.", second = "MazeDyno.log says why.";
+    Text(first, 256, 540, 28, SOFT, 1, PLAIN);
+    Text(second, 256, 576, 28, SOFT, 1, PLAIN);
+    const char* answers[2] = {update.state == NEWS_OUT ? "DOWNLOAD" : update.state == NEWS_FAILED ? "TRY AGAIN" : update.state == NEWS_READY ? "OK" : "HIDE", "IGNORE"};
+    int count = NewsAnswers(update.state);
+    for (int i = 0; i < count; i++) {
+        float y = 700 + i * 104.0f;
+        if (i == answer) for (int k = 0; k < 24; k++) Box(28 + k * 19.0f, y, 19.2f, 88, Mix(0xFF3FA4FF, 0xFF9A4DFF, k / 23.0f));
+        else Card(28, y, 456, 88);
+        Text(answers[i], 256, y + 18, 50, i == answer ? WHITE : SOFT, 1);
+    }
+    Text(count > 1 ? "Up and down choose, select confirms." : "Press select.", 256, 926, 23, SOFT, 1, PLAIN);
+    About();
 }
 
 inline void GearText(int gear, char (&out)[8]) { snprintf(out, sizeof(out), gear > 0 ? "%d" : gear < 0 ? "R" : "N", gear); }
@@ -225,11 +264,11 @@ inline void LivePage(int logo, const Live& live, dyno::State state, int action, 
         const char* news[] = {"", "Version %s is out.", "Downloading version %s: %.0f%%", "Version %s is ready.", "Version %s didn't download."};
         snprintf(text, sizeof(text), news[update.state], update.tag, update.share * 100);
         first = text;
-        second = update.state == NEWS_OUT ? "Press up or down to choose it." : update.state == NEWS_LOADING ? "You can keep playing." : update.state == NEWS_READY ? "It starts with the next game." : "MazeDyno.log says why.";
+        second = update.state == NEWS_OUT ? "Open the app again to get it." : update.state == NEWS_LOADING ? "You can keep playing." : update.state == NEWS_READY ? "It starts with the next game." : "Open the app again to retry.";
     }
     Text(first, 256, 784, 25, SOFT, 1, PLAIN);
     Text(second, 256, 814, 25, SOFT, 1, PLAIN);
-    ActionFoot(PAGE_LIVE, action, state, nullptr, update, live.inCar);
+    ActionFoot(PAGE_LIVE, action, state, nullptr, live.inCar);
 }
 
 inline float Round(float v, float step) { return std::ceil(v / step) * step; }
@@ -256,13 +295,13 @@ inline void Against(const dyno::Runs& runs, const char* note) {
     Text(runs.LastIsBase() ? "This run is the baseline." : note ? note : runs.hasBase ? "Compared with the baseline." : runs.hasBefore ? "Compared with the run before." : "For comparing runs. Results are kept.", 256, 828, 23, SOFT, 1, PLAIN);
 }
 
-inline void GraphPage(int logo, const dyno::Runs* runs, dyno::State state, int action, const Update& update, const Units& units, bool inCar) {
+inline void GraphPage(int logo, const dyno::Runs* runs, dyno::State state, int action, const Units& units, bool inCar) {
     const dyno::Result *now = runs && runs->hasLast ? &runs->last : nullptr, *before = now ? runs->Other() : nullptr;
     Back(logo);
     if (!now) {
         Text("No run yet", 256, 420, 54, WHITE, 1);
         Text("Your power graph shows up here.", 256, 492, 27, SOFT, 1, PLAIN);
-        ActionFoot(PAGE_GRAPH, action, state, runs, update, inCar);
+        ActionFoot(PAGE_GRAPH, action, state, runs, inCar);
         return;
     }
     char text[80];
@@ -333,16 +372,16 @@ inline void GraphPage(int logo, const dyno::Runs* runs, dyno::State state, int a
     if (shared.valid) snprintf(text, sizeof(text), "%s compared over %.0f-%.0f rpm.", what, shared.low, shared.high);
     else snprintf(text, sizeof(text), "%s: too few of the same revs.", what);
     Against(*runs, before && now->valid && before->valid ? text : nullptr);
-    ActionFoot(PAGE_GRAPH, action, state, runs, update, inCar);
+    ActionFoot(PAGE_GRAPH, action, state, runs, inCar);
 }
 
-inline void TimesPage(int logo, const dyno::Runs* runs, dyno::State state, int action, const Update& update, const Units& units, bool inCar) {
+inline void TimesPage(int logo, const dyno::Runs* runs, dyno::State state, int action, const Units& units, bool inCar) {
     const dyno::Result *now = runs && runs->hasLast ? &runs->last : nullptr, *before = now ? runs->Other() : nullptr;
     Back(logo);
     if (!now) {
         Text("No run yet", 256, 420, 54, WHITE, 1);
         Text("Your times show up here.", 256, 492, 27, SOFT, 1, PLAIN);
-        ActionFoot(PAGE_TIMES, action, state, runs, update, inCar);
+        ActionFoot(PAGE_TIMES, action, state, runs, inCar);
         return;
     }
     char text[32], note[96], best[32];
@@ -377,7 +416,7 @@ inline void TimesPage(int logo, const dyno::Runs* runs, dyno::State state, int a
         }
     }
     Against(*runs, nullptr);
-    ActionFoot(PAGE_TIMES, action, state, runs, update, inCar);
+    ActionFoot(PAGE_TIMES, action, state, runs, inCar);
 }
 
 // ---- All cars, the best first ----
