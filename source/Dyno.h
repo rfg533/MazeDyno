@@ -7,7 +7,7 @@
 
 namespace dyno {
 
-constexpr float KMH = 3.6f, HP = 745.7f, RPM = 9.549297f;
+constexpr float KMH = 3.6f, MPH = 2.236936f, HP = 745.7f, RPM = 9.549297f;
 
 struct Sample {
     double time;    // seconds of game time
@@ -34,6 +34,7 @@ struct Result {
     float from100To200 = 0;                   // seconds
     float quarter = 0, quarterSpeed = 0;      // a quarter mile from standing: seconds, and m/s at its end
     float brakeDistance = 0, brakeTime = 0;   // from 100 km/h to a stop: m and seconds
+    float mphTo30 = 0, mphTo60 = 0, mph60To120 = 0, mphBrakeDistance = 0, mphBrakeTime = 0; // the same in mph, braking from 60
 };
 
 enum State { IDLE, STOPPING, READY, RUNNING, BRAKING, DONE, TOO_SHORT };
@@ -44,7 +45,7 @@ constexpr double SETTLE = 0.12;   // seconds after a gear change that don't coun
 constexpr float SLIP = 1.12f;     // more revs than this for the speed: the wheels spin or the clutch slips
 constexpr int LEAST_POINTS = 4;
 constexpr float QUARTER_MILE = 402.336f;
-constexpr double BRAKE_LONGEST = 8; // seconds from 100 km/h to a stop. Longer is rolling, not braking
+constexpr double BRAKE_LONGEST = 8; // seconds from 60 mph to a stop. Longer is rolling, not braking
 constexpr float DRAG = 1.2f;      // W per (m/s)^3, about what the cars of the game gave
 constexpr float DRAG_MOST = 0.25f; // no more is added for the air than this share of the measured power
 
@@ -127,9 +128,34 @@ inline bool Same(const Result& a, const Result& b) {
     return a.topSpeed == b.topSpeed && a.to50 == b.to50 && a.to100 == b.to100 && a.mass == b.mass && a.gears.size() == b.gears.size();
 }
 
-// The last two runs of a car, and the one the player keeps as the baseline.
+// What a car can hold a record in. The companion goes with it: the speed at the end of the quarter mile, the braking time.
+struct Record { float Result::* value; bool lessIsBetter; float Result::* companion; };
+constexpr Record RECORDS[] = {
+    {&Result::to50, true, nullptr}, {&Result::to100, true, nullptr}, {&Result::from100To200, true, nullptr},
+    {&Result::quarter, true, &Result::quarterSpeed}, {&Result::brakeDistance, true, &Result::brakeTime},
+    {&Result::mphTo30, true, nullptr}, {&Result::mphTo60, true, nullptr}, {&Result::mph60To120, true, nullptr},
+    {&Result::mphBrakeDistance, true, &Result::mphBrakeTime}, {&Result::topSpeed, false, nullptr},
+    {&Result::peakPower, false, &Result::peakPowerRpm}, {&Result::peakTorque, false, &Result::peakTorqueRpm},
+};
+constexpr int RECORD_COUNT = sizeof(RECORDS) / sizeof(RECORDS[0]);
+
+// Puts what R did better into BEST. Gives a bit for each record that was there and is beaten; a first result is none.
+inline uint32_t Improve(Result& best, const Result& r) {
+    uint32_t beaten = 0;
+    for (int i = 0; i < RECORD_COUNT; i++) {
+        const Record& record = RECORDS[i];
+        float now = r.*record.value, old = best.*record.value;
+        if (now <= 0 || (old > 0 && (record.lessIsBetter ? now >= old : now <= old))) continue;
+        if (old > 0) beaten |= 1u << i;
+        best.*record.value = now;
+        if (record.companion) best.*record.companion = r.*record.companion;
+    }
+    return beaten;
+}
+
+// The last two runs of a car, the one the player keeps as the baseline, and the best of each thing it ever did.
 struct Runs {
-    Result last, before, base;
+    Result last, before, base, best;
     bool hasLast = false, hasBefore = false, hasBase = false;
 
     bool LastIsBase() const { return hasLast && hasBase && Same(last, base); }
@@ -145,11 +171,14 @@ struct Runs {
         if (hasLast) Build(last);
         if (hasBefore) Build(before);
         if (hasBase) Build(base);
+        for (const Result* r : {hasLast ? &last : nullptr, hasBefore ? &before : nullptr, hasBase ? &base : nullptr}) if (r) Improve(best, *r);
     }
-    void Add(const Result& r) {
+    // Gives the records it beat, as Improve.
+    uint32_t Add(const Result& r) {
         if (hasLast) before = last, hasBefore = true;
         last = r, hasLast = true;
-        Rebuild();
+        Build(last);
+        return Improve(best, last);
     }
 };
 
@@ -183,14 +212,31 @@ inline Shared Compare(const Result& now, const Result& other) {
     return out;
 }
 
+// The start lights: three ambers one after another, then green after a moment that differs each time.
+struct Lights {
+    double begin = -1, green = 0;
+
+    void Off() { begin = -1; }
+    bool On() const { return begin >= 0; }
+    void Start(double time, float chance) { begin = time, green = time + 2.8 + 0.9 * chance; }
+    // 0 to 3 ambers, 4 for green.
+    int Shown(double time) const { return time >= green ? 4 : std::clamp((int)((time - begin) / 0.7), 0, 3); }
+    // Seconds from green to the car's first move. Below 0 it was a false start.
+    float Reaction(double time) const { return (float)(time - green); }
+};
+
 class Run {
 public:
     State state = IDLE;
     Result result;
+    Result live; // what a run has so far, only the times
+    // Why a run gave no graph, for the log: each stretch in one gear, its revs for each m/s, and the gearbox's ratio.
+    struct Stretch { int gear, samples; float from, to, low, ratio; };
+    std::vector<Stretch> stretches;
     float redline = 0;
     float ratios[12] = {}; // the gearbox's, by gear, 0 when not known
 
-    void Arm() { state = STOPPING, samples.clear(), result = {}; }
+    void Arm() { state = STOPPING, samples.clear(), result = live = {}; }
     void Cancel() { state = IDLE, samples.clear(); }
     bool Active() const { return state == STOPPING || state == READY || state == RUNNING || state == BRAKING; }
     // Ends the braking part early and keeps what the pull gave.
@@ -203,8 +249,8 @@ public:
         if (state == STOPPING && s.speed < 0.3f) state = READY;
         else if (state == READY && s.speed > 0.5f) {
             state = RUNNING, start = s.time, best = mark = s.speed, bestTime = s.time, crashed = false;
-            half = full = twice = quarter = quarterSpeed = distance = 0;
-            slowing = -1, seconds = 0, last = s;
+            live = {}, twice = mphTwice = distance = 0, seconds = 0, last = s;
+            for (Stop& stop : stops) stop.since = -1;
         }
         if (state == BRAKING) return Brake(s);
         if (state != RUNNING) return false;
@@ -212,12 +258,15 @@ public:
         samples.push_back(s);
         float t = (float)(s.time - start);
         float went = Went(s);
-        if (!half) half = Passed(s, 50 / KMH);
-        if (!full) full = Passed(s, 100 / KMH);
-        if (!twice) twice = Passed(s, 200 / KMH);
-        if (!quarter && distance + went >= QUARTER_MILE) {
+        if (!live.to50) live.to50 = Passed(s, 50 / KMH);
+        if (!live.to100) live.to100 = Passed(s, 100 / KMH);
+        if (!live.mphTo30) live.mphTo30 = Passed(s, 30 / MPH);
+        if (!live.mphTo60) live.mphTo60 = Passed(s, 60 / MPH);
+        if (!twice && (twice = Passed(s, 200 / KMH)) > 0) live.from100To200 = twice - live.to100;
+        if (!mphTwice && (mphTwice = Passed(s, 120 / MPH)) > 0) live.mph60To120 = mphTwice - live.mphTo60;
+        if (!live.quarter && distance + went >= QUARTER_MILE) {
             float part = went > 0 ? (QUARTER_MILE - distance) / went : 1;
-            quarter = (float)(last.time - start + (s.time - last.time) * part), quarterSpeed = last.speed + (s.speed - last.speed) * part;
+            live.quarter = (float)(last.time - start + (s.time - last.time) * part), live.quarterSpeed = last.speed + (s.speed - last.speed) * part;
         }
         distance += went;
         Slowing(s, went);
@@ -227,7 +276,7 @@ public:
         // Braking or a crash, no more speed to gain, or long enough.
         if (s.speed > best - 2 && (s.time - bestTime < 3 || (s.speed > 15 && distance < QUARTER_MILE)) && t < 60) return false;
         Finish(mass);
-        if (state != DONE || !full) return true;
+        if (state != DONE || best < 60 / MPH) return true;
         // The same run goes on into the braking.
         state = BRAKING, lowest = s.speed, pullEnd = s.time;
         return false;
@@ -236,9 +285,11 @@ public:
 private:
     std::vector<Sample> samples;
     double start = 0, bestTime = 0;
-    float best = 0, mark = 0, half = 0, full = 0, twice = 0, quarter = 0, quarterSpeed = 0, distance = 0;
-    double seconds = 0, slowing = -1, pullEnd = 0; // slowing: when the speed last fell through 100 km/h
-    float slowed = 0, lowest = 0;                  // m since then, and the lowest speed since the pull
+    float best = 0, mark = 0, twice = 0, mphTwice = 0, distance = 0;
+    double seconds = 0, pullEnd = 0;
+    float lowest = 0; // speed since the pull
+    // Braking from a speed: when the car last fell through it, and how far it went since.
+    struct Stop { float from; double since; float went; } stops[2] = {{100 / KMH, -1, 0}, {60 / MPH, -1, 0}};
     Sample last{};
 
     float Went(const Sample& s) const { return (float)(s.time - last.time) * (s.speed + last.speed) / 2; }
@@ -251,12 +302,13 @@ private:
     }
 
     void Slowing(const Sample& s, float went) {
-        constexpr float FROM = 100 / KMH;
-        if (s.speed >= FROM) slowing = -1;
-        else if (last.speed >= FROM) {
-            float part = (last.speed - FROM) / (last.speed - s.speed);
-            slowing = last.time + (s.time - last.time) * part, slowed = went * (1 - part);
-        } else slowed += went;
+        for (Stop& stop : stops) {
+            if (s.speed >= stop.from) stop.since = -1;
+            else if (last.speed >= stop.from) {
+                float part = (last.speed - stop.from) / (last.speed - s.speed);
+                stop.since = last.time + (s.time - last.time) * part, stop.went = went * (1 - part);
+            } else stop.went += went;
+        }
         // No tyre does this: the car hit something.
         if (last.speed - s.speed > 45 * (float)(s.time - last.time) + 0.5f) crashed = true;
     }
@@ -268,18 +320,20 @@ private:
         last = s;
         lowest = std::min(lowest, s.speed);
         bool stands = s.speed < 0.5f;
-        if (!stands && !crashed && s.speed < lowest + 1.5f && s.time - pullEnd < 25 && (slowing < 0 || s.time - slowing < BRAKE_LONGEST)) return false;
-        if (stands && !crashed && slowing >= 0) result.brakeDistance = slowed, result.brakeTime = (float)(s.time - slowing);
+        if (!stands && !crashed && s.speed < lowest + 1.5f && s.time - pullEnd < 25 && (stops[1].since < 0 || s.time - stops[1].since < BRAKE_LONGEST)) return false;
+        if (stands && !crashed) {
+            if (stops[0].since >= 0) result.brakeDistance = stops[0].went, result.brakeTime = (float)(s.time - stops[0].since);
+            if (stops[1].since >= 0) result.mphBrakeDistance = stops[1].went, result.mphBrakeTime = (float)(s.time - stops[1].since);
+        }
         state = DONE;
         return true;
     }
     bool crashed = false;
 
     void Finish(float mass) {
-        result = {};
+        result = live;
         result.mass = mass, result.redline = redline;
-        result.to50 = half, result.to100 = full, result.topSpeed = best;
-        result.from100To200 = twice && full ? twice - full : 0, result.quarter = quarter, result.quarterSpeed = quarterSpeed;
+        result.topSpeed = best;
         // Without the slip check when that leaves nothing, as for a gearbox without fixed gears.
         for (bool check : {true, false}) {
             Pulls(mass, check);
@@ -287,7 +341,16 @@ private:
             if (result.valid || !result.gears.empty()) break;
         }
         if (!result.valid) result.gears.clear();
-        state = result.valid || half ? DONE : TOO_SHORT;
+        // Wheels that spun on the spot aren't a run.
+        state = live.to50 ? DONE : TOO_SHORT;
+        stretches.clear();
+        for (size_t i = 0; !result.valid && i < samples.size();) {
+            size_t j = i;
+            while (j < samples.size() && samples[j].gear == samples[i].gear && samples[j].shifting == samples[i].shifting) j++;
+            int gear = samples[i].gear;
+            if (!samples[i].shifting) stretches.push_back({gear, (int)(j - i), samples[i].speed, samples[j - 1].speed, LowRatio(i, j), gear > 0 && gear < 12 ? ratios[gear] : 0});
+            i = j;
+        }
         samples.clear();
     }
 
