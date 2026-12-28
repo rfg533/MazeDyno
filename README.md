@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-0.5.1-ff4fb4)
+![Version](https://img.shields.io/badge/version-0.6.0-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -19,12 +19,21 @@
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
-## 🆕 New in 0.5.1
+## 🆕 New in 0.6.0
+
+- A new look for the app and the HUD, in the style of the workshop. Bigger numbers, clearer tabs and bars that show the difference between two runs.
+- Headings and numbers use the game's own font.
+- Sounds in the app and for the start lights. Change the volume or turn them off on the Setup page, which was called Settings.
+- A run that ended before the engine showed its full power is marked with a plus, like 420+ hp. The app tells you to change up once more and doesn't compare that power with other runs.
+- New place for the HUD: middle right.
+- The Cars page shows a car's year under its name.
+- Saving no longer holds the game up.
+
+## 🔄 New in 0.5.1
 
 - The update inside the app works now. In 0.4.0 and 0.5.0 it downloaded the new version but couldn't put it in place.
 - When a new version is out, the app shows it as soon as you open it. Choose Download or Ignore.
 - The version and the author are shown at the bottom of the app.
-- If you have 0.4.0 or 0.5.0, update by hand this one time.
 
 ## 🚦 New in 0.5.0
 
@@ -47,7 +56,7 @@ Did that engine swap really make the car faster? Open **Maze Dyno** on your phon
 - 🏆 **Records and ranking:** the best results of every car model, and all your cars sorted by what you choose
 - 💾 **Kept results:** the last two runs, the baseline and the records of every car model stay after you close the game
 - 🌍 **Units:** km/h or mph, hp or kW, Nm or lb-ft
-- 🖥️ **HUD:** revs and gear, speed, live power, live torque and your last result. Show what you want in one of five places on the screen
+- 🖥️ **HUD:** revs and gear, speed, live power, live torque and your last result. Show what you want in one of six places on the screen
 
 ## 🏁 Your first run
 
@@ -64,9 +73,9 @@ You can end the braking part early: get out, or open the app and press select. T
 | **Graph** | Power and torque over the revs | Starts a run, or keeps the last one as the baseline |
 | **Times** | Acceleration, quarter mile, braking and highest speed | Starts a run, or keeps the last one as the baseline |
 | **Cars** | The best result of every car you tested | Changes the sorting |
-| **Settings** | HUD, start lights, corner marks and units | Changes the chosen line |
+| **Setup** | HUD, start lights, corner marks, sounds and units | Changes the chosen line |
 
-Left and right change the page. Up and down change what select does, scroll the Cars page, or choose the line on the Settings page.
+Left and right change the page. Up and down change what select does, scroll the Cars page, or choose the line on the Setup page.
 
 ## 📋 Requirements
 
@@ -90,6 +99,7 @@ Updating or removing the mod? See [INSTALL.txt](INSTALL.txt).
 - Power is worked out from the car's weight, its speed and the slope of the road. What the air takes is added back.
 - Use the numbers to compare runs. They can differ from what the game or a real car's data sheet says.
 - Compare runs on the same stretch of road. Traffic, bends and wheelspin lower the result.
+- A plus after the power, like 420+ hp, means the run ended too early. Change up once more next time.
 - Very powerful cars spin their wheels in the low gears. Those revs are then missing from the graph.
 - Results are kept for each car model, so two cars of the same model share them.
 - Your reaction time never changes the measured times. The clock starts when the car moves.

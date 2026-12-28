@@ -2,6 +2,20 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+0.6.0
+- A new look for the app and the HUD, in the style of the workshop.
+  Bigger numbers, clearer tabs and bars that show the difference
+  between two runs.
+- Headings and numbers use the game's own font.
+- Sounds in the app and for the start lights. Change the volume or
+  turn them off on the Setup page, which was called Settings.
+- A run that ended before the engine showed its full power is marked
+  with a plus, like 420+ hp. The app tells you to change up once more
+  and doesn't compare that power with other runs.
+- New place for the HUD: middle right.
+- The Cars page shows a car's year under its name.
+- Saving no longer holds the game up.
+
 0.5.1
 - The update inside the app works now. In 0.4.0 and 0.5.0 it
   downloaded the new version but couldn't put it in place.
