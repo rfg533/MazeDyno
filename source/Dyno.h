@@ -26,6 +26,7 @@ using Gears = std::vector<std::pair<int, std::vector<Point>>>;
 
 struct Result {
     bool valid = false;
+    bool partial = false; // the pull ended before the engine showed all its power
     std::vector<Point> curve; // the engine's: all gears together, with what the air takes added back
     Gears gears; // every pull as measured, at the wheels and without the air
     float mass = 0, redline = 0;
@@ -87,6 +88,32 @@ inline std::vector<Point> CurveOf(const Sample* s, int count, float mass) {
 // What the air takes from the pull at this speed. The same for every car and run, so it never looks like a change in power.
 inline float Air(float speed) { return DRAG * speed * speed * speed; }
 
+// Whether the driver lifted before the engine showed all its power: the gear that gave the most was the last one, and it ended
+// well short of the revs where the car changes up. A car that ran out of speed in that gear gave what it has.
+inline bool EndedEarly(const Result& r) {
+    float best = 0, end = 0, others = 0;
+    const std::pair<int, std::vector<Point>>* top = nullptr;
+    for (auto& pull : r.gears)
+        for (const Point& p : pull.second) {
+            float power = p.power + std::min(Air(p.speed), DRAG_MOST * p.power);
+            if (power > best) best = power, top = &pull;
+        }
+    if (!top) return false;
+    // Only first gear, as after a false start: that says nothing, unless it is a car with a single gear.
+    if (r.gears.back().first == 1 && r.topSpeed < 100 / KMH) return true;
+    for (auto& pull : r.gears) {
+        if (pull.second.empty()) continue;
+        if (pull.first > top->first && pull.second.back().speed > top->second.back().speed) return false;
+        if (&pull != top) others = std::max(others, pull.second.back().rpm);
+    }
+    float full = r.redline > 0 ? r.redline * 0.93f : 1e9f;
+    if (others > 0) full = std::min(full, others * 0.95f);
+    end = top->second.back().rpm;
+    float most = 0;
+    for (const Point& p : top->second) most = std::max(most, p.power);
+    return full < 1e9f && end < full && top->second.back().power > 0.4f * most;
+}
+
 // Makes the curve and the peaks out of the pulls. Where the air takes much of the power, at high speed in a high gear, a small
 // error in it would be a big one in the result. Such points are left out, unless the run has too few others.
 inline void Build(Result& r, float most = DRAG_MOST) {
@@ -120,6 +147,7 @@ inline void Build(Result& r, float most = DRAG_MOST) {
     }
     r.valid = (int)r.curve.size() >= LEAST_POINTS;
     if (!r.valid && most < 0.7f) return Build(r, most + 0.15f);
+    r.partial = r.valid && EndedEarly(r);
     if (!r.valid) r.curve.clear(), r.peakPower = r.peakPowerRpm = r.peakTorque = r.peakTorqueRpm = 0;
 }
 
@@ -191,7 +219,7 @@ struct Shared {
 
 inline Shared Compare(const Result& now, const Result& other) {
     Shared out;
-    if (!now.valid || !other.valid) return out;
+    if (!now.valid || !other.valid || now.partial || other.partial) return out;
     out.low = std::max(now.curve.front().rpm, other.curve.front().rpm), out.high = std::min(now.curve.back().rpm, other.curve.back().rpm);
     if (out.high - out.low < 2 * BIN) return out;
     auto power = [](const Result& r, float rpm) {

@@ -15,18 +15,22 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "natives.h"
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "0.5.1"
+#define MOD_VERSION "0.6.0"
 
 namespace {
 
 HMODULE g_module;
+#include "Worker.h"
 constexpr uint32_t APP = 0x4D5A4459;             // "MZDY", no game app has it
 constexpr uint64_t ICON = 0x7F76BAFA77B67264ull; // the game's grey placeholder
 
@@ -55,17 +59,25 @@ std::string PathNextToPlugin(const char* extension) {
 }
 
 void LogLine(const char* mode, const char* fmt, ...) {
-    FILE* f = nullptr;
-    if (fopen_s(&f, PathNextToPlugin(".log").c_str(), mode) != 0 || !f) return;
-    va_list args;
+    va_list args, again;
     va_start(args, fmt);
-    vfprintf(f, fmt, args);
+    va_copy(again, args);
+    int size = vsnprintf(nullptr, 0, fmt, args);
     va_end(args);
-    fputc('\n', f);
-    fclose(f);
+    std::string line(size > 0 ? size + 1 : 1, 0);
+    vsnprintf(line.data(), line.size(), fmt, again);
+    va_end(again);
+    line.back() = '\n';
+    Later([line = std::move(line), mode] {
+        FILE* f = nullptr;
+        if (fopen_s(&f, PathNextToPlugin(".log").c_str(), mode) != 0 || !f) return;
+        fwrite(line.data(), 1, line.size(), f);
+        fclose(f);
+    });
 }
 
 #include "Update.h"
+#include "Sounds.h"
 
 // The HUD's settings are kept in MazeDyno.ini.
 void LoadHud() {
@@ -77,10 +89,11 @@ void LoadHud() {
     g_hud.opacity = std::clamp(read("Background", g_hud.opacity), 0, 100);
     g_hud.lights = read("StartLights", g_hud.lights) != 0;
     g_hud.frame = read("MeasuringFrame", g_hud.frame) != 0;
+    g_hud.sound = std::clamp(read("Sounds", g_hud.sound), 0, 100);
     g_hud.units.kind = std::clamp(read("Units", g_hud.units.kind), 0, screens::UNIT_KINDS - 1);
 }
 
-void SaveHud() {
+void WriteHud(const screens::Hud& hud) {
     std::string ini = PathNextToPlugin(".ini");
     bool ok = true;
     auto write = [&](const char* key, int value) { ok &= WritePrivateProfileStringA("HUD", key, std::to_string(value).c_str(), ini.c_str()) != 0; };
@@ -90,8 +103,55 @@ void SaveHud() {
     write("Background", g_hud.opacity);
     write("StartLights", g_hud.lights);
     write("MeasuringFrame", g_hud.frame);
+    write("Sounds", g_hud.sound);
     write("Units", g_hud.units.kind);
     if (!ok) LogLine("a", "MazeDyno.ini can't be written: the HUD's settings last until the game closes.");
+}
+
+void SaveHud() {
+    Later([hud = g_hud] { WriteHud(hud); });
+}
+
+// The sounds are made at the start and kept in Windows' folder for temporary files: ViceHook only plays files.
+std::wstring g_soundPaths[sounds::SOUNDS];
+
+void MakeSounds() {
+    wchar_t folder[MAX_PATH] = {};
+    if (!GetTempPathW(MAX_PATH, folder)) return LogLine("a", "Sounds: no folder for them.");
+    std::wstring own = std::wstring(folder) + L"MazeDyno\\";
+    CreateDirectoryW(own.c_str(), nullptr);
+    int made = 0;
+    for (int i = 0; i < sounds::SOUNDS; i++) {
+        std::wstring path = own + std::to_wstring(i) + L".wav";
+        std::vector<uint8_t> file = sounds::Wav(sounds::Make(i)), there;
+        bool same = ReadFileAt(path, &there) && there == file;
+        if (same || WriteFileAt(path, file)) g_soundPaths[i] = path, made++;
+    }
+    LogLine("a", "Sounds: %d of %d ready, volume %d%%.", made, (int)sounds::SOUNDS, g_hud.sound);
+}
+
+void Play(int sound) {
+    static bool told = false;
+    if (!g_hud.sound || g_soundPaths[sound].empty()) return;
+    // The start lights are heard over the engine, the rest stays quiet.
+    float loud = sound == sounds::LIGHT || sound == sounds::GREEN ? 0.8f : 0.4f;
+    Later([sound, volume = loud * g_hud.sound / 100] {
+#ifdef DYNO_TEST_FONTS
+        LARGE_INTEGER a, b, rate;
+        QueryPerformanceFrequency(&rate), QueryPerformanceCounter(&a);
+#endif
+        int id = audioPlay(g_soundPaths[sound].c_str(), volume, FALSE);
+#ifdef DYNO_TEST_FONTS
+        QueryPerformanceCounter(&b);
+        static int lines = 0;
+        if (lines++ < 40) LogLine("a", "Sound %d started in %.2f ms.", sound, (b.QuadPart - a.QuadPart) * 1000.0 / rate.QuadPart);
+#endif
+        if (id || told) return;
+        told = true;
+        char why[200] = {};
+        audioError(why, sizeof(why));
+        LogLine("a", "Sounds can't be played: %s", why);
+    });
 }
 
 // With VISE in the game, VISE fills the phone's home screen and ViceHook's tiles don't get on it. Then the icon comes from
@@ -134,32 +194,53 @@ void OnPhoneSelect(const char*, const char* json, void*) {
 }
 
 // Script thread. The pad's buttons come here too.
+bool g_pad = false; // the last key came from a pad
+
 void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+    if (!isUp) g_pad = key >= VK_GAMEPAD_A && key <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;
     if (!g_open || wasDown || isUp) return;
     if (g_news) {
+        int answer = g_answer;
         if (key == VK_UP || key == VK_GAMEPAD_DPAD_UP) g_answer = 0;
         if (key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) g_answer = screens::NewsAnswers(g_update) - 1;
+        if (answer != g_answer) Play(sounds::MOVE);
         return;
     }
     int page = g_page;
     if (key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT) g_page = std::max(g_page - 1, 0);
     if (key == VK_RIGHT || key == VK_GAMEPAD_DPAD_RIGHT) g_page = std::min(g_page + 1, screens::PAGES - 1);
-    if (page != g_page) g_action = screens::ACT_RUN;
+    if (page != g_page) g_action = screens::ACT_RUN, Play(sounds::TAB);
     int step = key == VK_UP || key == VK_GAMEPAD_DPAD_UP ? -1 : key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN ? 1 : 0;
     if (!step) return;
     if (g_page == screens::PAGE_HUD) {
         g_row = (g_row + screens::HUD_ROWS + step) % screens::HUD_ROWS;
+        Play(sounds::MOVE);
         return;
     }
     if (g_page == screens::PAGE_RANK) {
         int cars = (int)screens::Rank(g_runs, g_rankBy, g_hud.units, 0).size();
+        int first = g_rankFirst;
         g_rankFirst = std::clamp(g_rankFirst + step, 0, std::max(0, cars - screens::RANK_LINES));
+        if (first != g_rankFirst) Play(sounds::MOVE);
         return;
     }
     auto it = g_runs.find(g_shown);
     screens::Update news = UpdateNews();
+    int action = g_action;
     do g_action = (g_action + screens::ACTIONS + step) % screens::ACTIONS;
     while (!screens::Applies(g_action, g_page, g_run.state, it == g_runs.end() ? nullptr : &it->second));
+    if (action != g_action) Play(sounds::MOVE);
+}
+
+// Whether a PNG is much wider than high, from its header. Up to 0.5.1 ours was a banner, and it stays when only the .asi is replaced.
+bool IsWidePicture(const std::string& path) {
+    FILE* file = nullptr;
+    unsigned char head[24] = {};
+    if (fopen_s(&file, path.c_str(), "rb") || !file) return false;
+    bool good = fread(head, 1, sizeof(head), file) == sizeof(head);
+    fclose(file);
+    auto number = [&](int at) { return head[at] << 24 | head[at + 1] << 16 | head[at + 2] << 8 | head[at + 3]; };
+    return good && number(16) > 2 * number(20);
 }
 
 Vehicle DrivenCar() {
@@ -236,7 +317,7 @@ constexpr float dyno::Result::* NUMBERS[] = {&dyno::Result::mass, &dyno::Result:
 constexpr int RUN_NUMBERS = 15, BEST_NUMBERS = 19; // a run's peaks come from its curve
 constexpr float MOST[] = {1e6f, 1e5f, 100, 100, 1000, 100, 100, 1000, 1000, 100, 100, 100, 100, 1000, 100, 1e8f, 1e5f, 1e6f, 1e5f};
 
-void SaveRuns() {
+void WriteRuns(const std::map<uint32_t, dyno::Runs>& all) {
     std::string path = PathNextToPlugin(".runs"), fresh = path + ".new";
     FILE* f = nullptr;
     if (fopen_s(&f, fresh.c_str(), "w") != 0 || !f) {
@@ -244,7 +325,7 @@ void SaveRuns() {
         return;
     }
     fprintf(f, "MazeDyno 1\n");
-    for (auto& [model, runs] : g_runs) {
+    for (auto& [model, runs] : all) {
         fprintf(f, "car %08X\n", model);
         auto numbers = [&](const dyno::Result& r, const char* what, int count) {
             fprintf(f, "%s", what);
@@ -267,6 +348,10 @@ void SaveRuns() {
     bool ok = !ferror(f);
     ok &= fclose(f) == 0;
     if (!ok || !MoveFileExA(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) LogLine("a", "MazeDyno.runs can't be written: the runs last until the game closes.");
+}
+
+void SaveRuns() {
+    Later([all = g_runs] { WriteRuns(all); });
 }
 
 void LoadRuns() {
@@ -371,6 +456,68 @@ void Look() {
     else phoneScreenOpen(), g_looked = true;
 }
 
+// The game's letters, once ViceHook has them ready. GameFont=0 in MazeDyno.ini keeps Windows' own.
+constexpr const char* GAME_FONT = "gta_art_deco_condensed_bold";
+
+int g_slow = 0; // frames of ours that took long
+
+float WindowHeight() {
+    HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    RECT r{};
+    return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() && GetClientRect(window, &r) && r.bottom > 0 ? (float)r.bottom : 0;
+}
+
+void LoadGameFont() {
+    static bool done = false;
+    static int next = 0;
+    static float height = 0;
+    if (done) return;
+    if (!next && !GetPrivateProfileIntA("HUD", "GameFont", 1, PathNextToPlugin(".ini").c_str())) {
+        done = true;
+        return LogLine("a", "Letters: Windows' own, as MazeDyno.ini says.");
+    }
+    // Nothing can be measured until ViceHook has found the window.
+    if (!height && (!(height = WindowHeight()) || getTextWidthFont("HH", 0.1f, screens::BOLD) <= 0)) {
+        height = 0;
+        return;
+    }
+    // Small ones for lists and the HUD, larger ones for big numbers, the largest only for a high resolution.
+    constexpr float SIZES[screens::LETTER_SIZES] = {36, 84, 168};
+    float em = SIZES[next];
+    screens::Letters letters;
+    int width = 0, high = 0;
+    int state = gameAtlasAt(GAME_FONT, em, &letters.texture, &width, &high);
+    if (!state) return;
+    if (state < 0) {
+        char why[200] = {};
+        gameAtlasAtError(GAME_FONT, em, why, sizeof(why));
+        done = true;
+        return LogLine("a", "Letters: Windows' own instead of the game's at %.0f: %s", em, why);
+    }
+    int count = 0;
+    for (int i = 0; i < 95; i++) {
+        VhAtlasPlace p{};
+        if (!gameAtlasAtGlyph(GAME_FONT, em, GAME_FONT, 32 + i, &p)) continue;
+        letters.glyphs[i] = {(float)p.x, (float)p.y, (float)p.w, (float)p.h, p.originX, p.originY, p.advance};
+        count++;
+    }
+    letters.em = em, letters.cap = letters.glyphs['H' - 32].h;
+    letters.ready = letters.cap > 0.5f * em && letters.cap < em;
+    if (!next) {
+        float pair = getTextWidthFont("HH", 0.1f, screens::BOLD), line = getTextHeight("H", 0.1f, screens::BOLD) * 10, shape = WindowShape();
+        for (int i = 0; i < 95; i++) {
+            char text[4] = {'H', (char)(32 + i), 'H', 0};
+            screens::g_font.widths[i] = std::max(0.0f, getTextWidthFont(text, 0.1f, screens::BOLD) - pair) * shape / 0.1f;
+        }
+        if (line > 0.8f && line < 1.6f) screens::g_font.line = line;
+    }
+    preloadTextures(&letters.texture, 1);
+    LogLine("a", "Letters: %s at %.0f, %d of 95, %s. Picture %d of %d x %d, capital %.0f high, window %.0f high.", GAME_FONT, em, count, letters.ready ? "in use" : "not used", letters.texture, width, high, letters.cap, height);
+    screens::g_font.sizes[next] = letters;
+    done = ++next == (height > 1300 ? 3 : 2);
+}
+
 void ScriptMain() {
     LARGE_INTEGER rate, begin;
     QueryPerformanceFrequency(&rate);
@@ -395,6 +542,7 @@ void ScriptMain() {
     if (!eventSubscribe(g_module, "phone_select", OnPhoneSelect, nullptr)) LogLine("a", "No phone_select event.");
     LoadHud();
     LoadRuns();
+    MakeSounds();
     double files = since();
     if (!g_vise) phoneFocusedApp();
     Look();
@@ -402,6 +550,7 @@ void ScriptMain() {
     double phoneTook = since();
     FinishUpdate(OwnFiles());
     screens::g_about = "Version " MOD_VERSION " by maze179";
+    screens::g_banner = IsWidePicture(PathNextToPlugin(".png"));
     int logo = createTexture(PathNextToPlugin(".png").c_str());
     int name = layerBegin(0);
     screens::NamePage();
@@ -417,6 +566,7 @@ void ScriptMain() {
     double time = 0;
     ULONGLONG doneAt = 0, drawnAt = 0, runClock = 0;
     int up = 0, phoneOpens = 0, toldNews = screens::NEWS_NONE, seenNews = screens::NEWS_NONE;
+    int heard = 0; // how many start lights were on
     bool wasOpen = false, loggedCar = false;
     Vehicle runCar, meterCar;
     uint32_t model = 0, runModel = 0;
@@ -430,12 +580,18 @@ void ScriptMain() {
                 QueryPerformanceCounter(&end);
                 double ms = (end.QuadPart - start.QuadPart) * 1000 / rate;
                 sum += ms, top = std::max(top, ms);
+#ifdef DYNO_TEST_FONTS
+                static int slow = 0;
+                if (ms > 2) g_slow++;
+                if (ms > 2 && slow++ < 60) LogLine("a", "Slow frame: %.1f ms, app %d, page %d, state %d.", ms, (int)g_open, g_page, (int)g_run.state);
+#endif
             }
         } timer(worked, most, (double)rate.QuadPart);
         if (++frames == 1200) {
-            if (reports++ < 6) LogLine("a", "Time a frame: %.3f ms on average, %.2f ms at most.", worked / frames, most);
+            if (reports++ < 6) LogLine("a", "Time a frame: %.3f ms on average, %.2f ms at most, %d over 2 ms so far.", worked / frames, most, g_slow);
             worked = most = frames = 0;
         }
+        LoadGameFont();
         ULONGLONG clock = GetTickCount64();
         float step = MISC::GET_FRAME_TIME();
         bool phone = phoneScreenOpen();
@@ -486,19 +642,20 @@ void ScriptMain() {
             if (!g_open) g_open = true, LogLine("a", "App opened.");
             else if (g_news) {
                 bool ask = screens::NewsAnswers(news.state) == 2;
+                Play(ask && g_answer ? sounds::CANCEL : sounds::SELECT);
                 if (ask && g_answer == 0) TakeUpdate();
                 else {
                     if (ask) SkipUpdate();
                     g_news = false;
                 }
-            } else if (g_page == screens::PAGE_HUD) g_hud.Choose(g_row), SaveHud(), LogLine("a", "Settings: row %d chosen, HUD %s.", g_row, g_hud.on ? "on" : "off");
-            else if (g_page == screens::PAGE_RANK) g_rankBy = (g_rankBy + 1) % screens::RANK_KINDS, g_rankFirst = 0;
-            else if (g_run.state == dyno::BRAKING) endNow = true;
-            else if (g_run.Active()) g_run.Cancel(), g_callouts.Clear();
+            } else if (g_page == screens::PAGE_HUD) g_hud.Choose(g_row), SaveHud(), Play(sounds::SELECT), LogLine("a", "Settings: row %d chosen, HUD %s.", g_row, g_hud.on ? "on" : "off");
+            else if (g_page == screens::PAGE_RANK) g_rankBy = (g_rankBy + 1) % screens::RANK_KINDS, g_rankFirst = 0, Play(sounds::SELECT);
+            else if (g_run.state == dyno::BRAKING) endNow = true, Play(sounds::SELECT);
+            else if (g_run.Active()) g_run.Cancel(), g_callouts.Clear(), Play(sounds::CANCEL);
             else if (g_action == screens::ACT_KEEP) {
                 auto it = g_runs.find(g_shown);
-                if (it != g_runs.end()) it->second.ChangeBase(), SaveRuns(), LogLine("a", "Baseline of %08X %s.", g_shown, it->second.hasBase ? "kept" : "removed");
-            } else if (car.valid()) g_run.Arm(), runCar = car, g_page = screens::PAGE_LIVE;
+                if (it != g_runs.end()) it->second.ChangeBase(), SaveRuns(), Play(sounds::SELECT), LogLine("a", "Baseline of %08X %s.", g_shown, it->second.hasBase ? "kept" : "removed");
+            } else if (car.valid()) g_run.Arm(), runCar = car, g_page = screens::PAGE_LIVE, Play(sounds::ARM);
             if (g_action != screens::ACT_KEEP) g_action = screens::ACT_RUN;
         }
         // One sample for the run and for the HUD's live power. No time passes while the game is paused.
@@ -565,6 +722,7 @@ void ScriptMain() {
                     if (!record.value.empty()) g_callouts.Add(record), LogLine("a", "Record: %s.", record.note.c_str());
                     SaveRuns();
                     g_run.result = g_runs[runModel].last;
+                    if (g_run.result.partial) g_callouts.Add({"Power", "NOT ALL OF IT", "Change up once more next time", screens::WHITE}), LogLine("a", "Not full power: the last gear ended too early.");
                     if (g_page != screens::PAGE_TIMES) g_page = screens::PAGE_GRAPH;
                     g_action = screens::ACT_RUN;
                 }
@@ -572,8 +730,13 @@ void ScriptMain() {
             }
         }
         if (g_run.state != dyno::READY) g_lights.Off();
+        // One sound for each light that comes on, another for green.
+        int lit = g_lights.On() ? g_lights.Shown(time) : 0;
+        if (lit > heard) Play(lit == 4 ? sounds::GREEN : sounds::LIGHT);
+        heard = lit;
         float shape = g_run.Active() || g_hud.on || doneAt ? WindowShape() : 1.78f;
         double beat = clock / 1000.0;
+        screens::g_shape = shape, screens::g_high = g_run.Active() || g_hud.on || doneAt ? std::max(720.0f, WindowHeight()) : 1080;
         if (g_run.Active() || (doneAt && clock - doneAt < 6000)) {
             int lights = g_lights.On() ? g_lights.Shown(time) : -1;
             if (g_hud.frame) screens::Frame(g_run.state, beat, shape);
@@ -584,20 +747,22 @@ void ScriptMain() {
 
         if (g_hud.on && car.valid() && !CAM::IS_SCREEN_FADED_OUT() && (!HudInTheWay(car, live.speed, clock) || g_run.Active())) {
             auto it = g_runs.find(model);
-            screens::DrawHud(g_hud, live, g_meter.power, g_meter.torque, it == g_runs.end() ? nullptr : &it->second.last, shape, g_run.state, beat);
+            screens::DrawHud(g_hud, live, g_meter.power, g_meter.torque, it == g_runs.end() ? nullptr : &it->second.last, shape, g_run.state, beat, g_run.Seconds());
         }
 
         if (g_open && clock - drawnAt >= 50) {
             drawnAt = clock;
             auto it = g_runs.find(g_shown);
             const dyno::Runs* runs = it == g_runs.end() ? nullptr : &it->second;
+            screens::g_button = !g_pad ? screens::BUTTON_NONE : getPadKind() == VH_PAD_PLAYSTATION ? screens::BUTTON_CROSS : screens::BUTTON_A;
             layerBegin(app);
+            screens::g_shape = 0.5f, screens::g_high = 1024;
             if (g_news && news.state != screens::NEWS_NONE) screens::NewsPage(logo, news, g_answer);
             else if (g_page == screens::PAGE_LIVE) screens::LivePage(logo, live, g_run.state, g_action, news, g_hud.units);
             else if (g_page == screens::PAGE_HUD) screens::HudPage(logo, g_hud, g_row);
             else if (g_page == screens::PAGE_TIMES) screens::TimesPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar);
             else if (g_page == screens::PAGE_RANK) screens::RankPage(logo, screens::Rank(g_runs, g_rankBy, g_hud.units, g_shown), g_rankBy, g_rankFirst, g_hud.units);
-            else screens::GraphPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar);
+            else screens::GraphPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar, screens::CarName(g_shown));
             layerEnd();
         }
         int want = g_open ? app : focus ? name : 0;
