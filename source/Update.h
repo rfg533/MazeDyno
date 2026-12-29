@@ -172,9 +172,7 @@ bool InstallFiles(const std::vector<UpdateFile>& files) {
 
 // What this copy of the mod is made of. The icon's files only when VISE's copy is there.
 std::vector<UpdateFile> OwnFiles() {
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(g_module, path, MAX_PATH);
-    std::wstring own = path, folder = own.substr(0, own.find_last_of(L"\\/") + 1);
+    std::wstring own = OwnPath(), folder = own.substr(0, own.find_last_of(L"\\/") + 1);
     std::vector<UpdateFile> files;
 #ifdef DYNO_TEST_UPDATE
     files.push_back({"MazeDyno.png", folder + L"MazeDyno-update-test.png"});
@@ -188,7 +186,7 @@ std::vector<UpdateFile> OwnFiles() {
             if (Exists(file)) files.push_back({ascii, file});
         }
     }
-    files.push_back({"MazeDyno.png", own.substr(0, own.find_last_of(L'.')) + L".png"});
+    files.push_back({"MazeDyno.png", PathNextToPlugin(L".png")});
     files.push_back({"MazeDyno.asi", own}); // last, so it never comes without the others
 #endif
     return files;
@@ -209,7 +207,7 @@ void LookForUpdate() {
         return;
     }
     char skipped[32];
-    GetPrivateProfileStringA("Updates", "Skip", "", skipped, sizeof(skipped), PathNextToPlugin(".ini").c_str());
+    ReadIni(L"Updates", L"Skip", skipped);
     if (tag == skipped) return LogLine("a", "Update: %s is out, but you skipped it.", skipped);
     std::vector<UpdateFile> files = OwnFiles();
     if (!FindFiles(json, &files)) return LogLine("a", "Update: %s is out, but without the files for this copy.", tag.c_str());
@@ -273,10 +271,9 @@ bool StartUpdateThread(bool load) {
 
 // Off when the player turned it off here, or said no to ViceHook's own check.
 void StartUpdateCheck() {
-    std::string ini = PathNextToPlugin(".ini");
     char text[16];
-    if (!GetPrivateProfileStringA("Updates", "CheckAtStart", "", text, sizeof(text), ini.c_str())) WritePrivateProfileStringA("Updates", "CheckAtStart", "1", ini.c_str());
-    if (!GetPrivateProfileIntA("Updates", "CheckAtStart", 1, ini.c_str()) || updatesState() == 0) return LogLine("a", "Update: the check is off.");
+    if (!ReadIni(L"Updates", L"CheckAtStart", text)) WriteIni(L"Updates", L"CheckAtStart", "1");
+    if (!ReadIni(L"Updates", L"CheckAtStart", 1) || updatesState() == 0) return LogLine("a", "Update: the check is off.");
     StartUpdateThread(false);
 }
 
@@ -301,7 +298,7 @@ void TakeUpdate() {
 }
 
 void SkipUpdate() {
-    WritePrivateProfileStringA("Updates", "Skip", g_updateTag.c_str(), PathNextToPlugin(".ini").c_str());
+    Later([tag = g_updateTag] { WriteIni(L"Updates", L"Skip", tag.c_str()); });
     LogLine("a", "Update: skipped.");
     g_update = UPDATE_NONE;
 }

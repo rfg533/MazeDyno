@@ -1,4 +1,4 @@
-MAZE DYNO 0.6.0 - INSTALLATION
+MAZE DYNO 1.0.0 - INSTALLATION
 ==============================
 By maze179
 
@@ -45,8 +45,7 @@ UPDATE
 When a new version is out, the app says so when you open it. Choose
 Download, then restart the game. Ignore hides that version.
 Versions 0.4.0 and 0.5.0 can't do this: close the game and replace
-MazeDyno.asi and MazeDyno.png yourself this one time. Your results
-and settings are kept.
+MazeDyno.asi and MazeDyno.png yourself this one time. Your results and settings are kept.
 When the game starts, the mod asks GitHub for the newest version. It
 sends nothing about you or your game. To turn this off, set
 CheckAtStart=0 under [Updates] in MazeDyno.ini.

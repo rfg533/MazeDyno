@@ -2,6 +2,16 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+1.0.0
+- The mod now works when its folder's path has letters that aren't in
+  your Windows language, for example in your user name. Before,
+  results and settings weren't kept there.
+- Less work for the game while the HUD is off and no run is measured.
+- If you use VISE and the two files for the app's icon are missing,
+  the mod tells you so when the game starts.
+- Small fixes to how settings and runs are saved.
+- Runs are measured as before, and your results and settings are kept.
+
 0.6.0
 - A new look for the app and the HUD, in the style of the workshop.
   Bigger numbers, clearer tabs and bars that show the difference

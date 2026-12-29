@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-0.6.0-ff4fb4)
+![Version](https://img.shields.io/badge/version-1.0.0-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -19,7 +19,17 @@
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
-## 🆕 New in 0.6.0
+## 🆕 New in 1.0.0
+
+- The mod now works when its folder's path has letters that aren't in your Windows language, for example in your user name. Before, results and settings weren't kept there.
+- Less work for the game while the HUD is off and no run is measured.
+- If you use VISE and the two files for the app's icon are missing, the mod tells you so when the game starts.
+- Small fixes to how settings and runs are saved.
+- Runs are measured as before, and your results and settings are kept.
+
+Older versions are in [CHANGELOG.txt](CHANGELOG.txt).
+
+## 🎨 New in 0.6.0
 
 - A new look for the app and the HUD, in the style of the workshop. Bigger numbers, clearer tabs and bars that show the difference between two runs.
 - Headings and numbers use the game's own font.
@@ -28,23 +38,6 @@ Did that engine swap really make the car faster? Open **Maze Dyno** on your phon
 - New place for the HUD: middle right.
 - The Cars page shows a car's year under its name.
 - Saving no longer holds the game up.
-
-## 🔄 New in 0.5.1
-
-- The update inside the app works now. In 0.4.0 and 0.5.0 it downloaded the new version but couldn't put it in place.
-- When a new version is out, the app shows it as soon as you open it. Choose Download or Ignore.
-- The version and the author are shown at the bottom of the app.
-
-## 🚦 New in 0.5.0
-
-- Start lights: put the phone away, wait for green and see your reaction time. A false start is shown too, but your times still count.
-- Live results: 0 to 100, 100 to 200, the quarter mile and braking pop up on the screen as you do them, with the difference to your baseline or last run.
-- Records: the best results of every car model are kept, and the screen tells you when you beat one.
-- New Cars page: all the cars you have tested, sorted by power, 0 to 100, quarter mile or braking.
-- Units: km/h with hp or kW, or mph with hp and lb-ft. In mph you get 0 to 30, 0 to 60, 60 to 120 and braking from 60.
-- A big START RUN button, and a clear mark on the screen while a run is measured.
-- The HUD background can be made see-through, and the HUD hides while the car is parked in a workshop.
-- A start that never gets to 50 km/h no longer counts as a run.
 
 ## ✨ What it does
 
@@ -116,7 +109,9 @@ Updating or removing the mod? See [INSTALL.txt](INSTALL.txt).
 
 [**Maze Speedworks**](https://github.com/rfg533/MazeSpeedworks) adds engine swaps, drive types, brakes and more to the workshop. The two mods work on their own or together.
 
-## 🛠️ Building from source
+## 🛠️ For developers: building from source
+
+**Players don't need this.** Just download the ZIP.
 
 You need Visual Studio with C++ and the ViceHook SDK. In the x64 Native Tools prompt, run:
 

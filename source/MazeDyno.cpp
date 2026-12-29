@@ -25,7 +25,7 @@
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "0.6.0"
+#define MOD_VERSION "1.0.0"
 
 namespace {
 
@@ -50,12 +50,39 @@ dyno::Run g_run;
 std::map<uint32_t, dyno::Runs> g_runs; // by car model
 uint32_t g_shown = 0;            // the model the graph is of
 
-std::string PathNextToPlugin(const char* extension) {
-    char path[MAX_PATH] = {};
-    GetModuleFileNameA(g_module, path, MAX_PATH);
-    std::string result(path);
-    result.replace(result.find_last_of('.'), std::string::npos, extension);
-    return result;
+// Paths are wide everywhere: the player's name in them can be in any alphabet.
+const std::wstring& OwnPath() {
+    static const std::wstring own = [] {
+        std::wstring path(MAX_PATH, 0);
+        DWORD size = 0;
+        while ((size = GetModuleFileNameW(g_module, path.data(), (DWORD)path.size())) >= path.size() && path.size() < 32768) path.resize(path.size() * 2);
+        path.resize(size);
+        return path;
+    }();
+    return own;
+}
+
+std::wstring PathNextToPlugin(const wchar_t* extension) { return OwnPath().substr(0, OwnPath().find_last_of(L'.')) + extension; }
+
+// ViceHook takes its paths as UTF-8.
+std::string Utf8(const std::wstring& text) {
+    std::string out(WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0, nullptr, nullptr), 0);
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), out.data(), (int)out.size(), nullptr, nullptr);
+    return out;
+}
+
+// MazeDyno.ini. What is in it is plain ASCII.
+int ReadIni(const wchar_t* section, const wchar_t* key, int otherwise) { return (int)GetPrivateProfileIntW(section, key, otherwise, PathNextToPlugin(L".ini").c_str()); }
+
+template <size_t N> bool ReadIni(const wchar_t* section, const wchar_t* key, char (&out)[N]) {
+    wchar_t text[N] = {};
+    GetPrivateProfileStringW(section, key, L"", text, (DWORD)N, PathNextToPlugin(L".ini").c_str());
+    for (size_t i = 0; i < N; i++) out[i] = text[i] < 128 ? (char)text[i] : '?';
+    return out[0] != 0;
+}
+
+bool WriteIni(const wchar_t* section, const wchar_t* key, const char* value) {
+    return WritePrivateProfileStringW(section, key, std::wstring(value, value + strlen(value)).c_str(), PathNextToPlugin(L".ini").c_str()) != 0;
 }
 
 void LogLine(const char* mode, const char* fmt, ...) {
@@ -68,9 +95,9 @@ void LogLine(const char* mode, const char* fmt, ...) {
     vsnprintf(line.data(), line.size(), fmt, again);
     va_end(again);
     line.back() = '\n';
-    Later([line = std::move(line), mode] {
+    Later([line = std::move(line), fresh = *mode == 'w'] {
         FILE* f = nullptr;
-        if (fopen_s(&f, PathNextToPlugin(".log").c_str(), mode) != 0 || !f) return;
+        if (_wfopen_s(&f, PathNextToPlugin(L".log").c_str(), fresh ? L"w" : L"a") != 0 || !f) return;
         fwrite(line.data(), 1, line.size(), f);
         fclose(f);
     });
@@ -81,8 +108,7 @@ void LogLine(const char* mode, const char* fmt, ...) {
 
 // The HUD's settings are kept in MazeDyno.ini.
 void LoadHud() {
-    std::string ini = PathNextToPlugin(".ini");
-    auto read = [&](const char* key, int otherwise) { return (int)GetPrivateProfileIntA("HUD", key, otherwise, ini.c_str()); };
+    auto read = [](const std::string& key, int otherwise) { return ReadIni(L"HUD", std::wstring(key.begin(), key.end()).c_str(), otherwise); };
     g_hud.on = read("Show", g_hud.on) != 0;
     for (int i = 0; i < screens::HUD_ITEMS; i++) g_hud.items[i] = read(screens::HUD_KEYS[i], g_hud.items[i]) != 0;
     g_hud.place = std::clamp(read("Place", g_hud.place), 0, screens::PLACE_COUNT - 1);
@@ -94,17 +120,16 @@ void LoadHud() {
 }
 
 void WriteHud(const screens::Hud& hud) {
-    std::string ini = PathNextToPlugin(".ini");
     bool ok = true;
-    auto write = [&](const char* key, int value) { ok &= WritePrivateProfileStringA("HUD", key, std::to_string(value).c_str(), ini.c_str()) != 0; };
-    write("Show", g_hud.on);
-    for (int i = 0; i < screens::HUD_ITEMS; i++) write(screens::HUD_KEYS[i], g_hud.items[i]);
-    write("Place", g_hud.place);
-    write("Background", g_hud.opacity);
-    write("StartLights", g_hud.lights);
-    write("MeasuringFrame", g_hud.frame);
-    write("Sounds", g_hud.sound);
-    write("Units", g_hud.units.kind);
+    auto write = [&](const std::string& key, int value) { ok &= WriteIni(L"HUD", std::wstring(key.begin(), key.end()).c_str(), std::to_string(value).c_str()); };
+    write("Show", hud.on);
+    for (int i = 0; i < screens::HUD_ITEMS; i++) write(screens::HUD_KEYS[i], hud.items[i]);
+    write("Place", hud.place);
+    write("Background", hud.opacity);
+    write("StartLights", hud.lights);
+    write("MeasuringFrame", hud.frame);
+    write("Sounds", hud.sound);
+    write("Units", hud.units.kind);
     if (!ok) LogLine("a", "MazeDyno.ini can't be written: the HUD's settings last until the game closes.");
 }
 
@@ -131,7 +156,7 @@ void MakeSounds() {
 }
 
 void Play(int sound) {
-    static bool told = false;
+    static std::atomic<bool> told{false};
     if (!g_hud.sound || g_soundPaths[sound].empty()) return;
     // The start lights are heard over the engine, the rest stays quiet.
     float loud = sound == sounds::LIGHT || sound == sounds::GREEN ? 0.8f : 0.4f;
@@ -146,8 +171,7 @@ void Play(int sound) {
         static int lines = 0;
         if (lines++ < 40) LogLine("a", "Sound %d started in %.2f ms.", sound, (b.QuadPart - a.QuadPart) * 1000.0 / rate.QuadPart);
 #endif
-        if (id || told) return;
-        told = true;
+        if (id || told.exchange(true)) return;
         char why[200] = {};
         audioError(why, sizeof(why));
         LogLine("a", "Sounds can't be played: %s", why);
@@ -158,17 +182,23 @@ void Play(int sound) {
 // our script maze_dyno.luau, which counts its presses in VISE's storage. This reads the count, -1 when there is none.
 bool g_vise = false;
 
+std::wstring ViseScripts() {
+    wchar_t exe[1024] = {};
+    GetModuleFileNameW(nullptr, exe, 1024);
+    std::wstring path = exe;
+    path.resize(path.find_last_of(L"\\/") + 1);
+    return path + L"scripts\\";
+}
+
 int ReadPresses() {
-    static std::wstring path;
+    static const std::wstring path = ViseScripts() + L".data\\maze_dyno.json";
     static FILETIME seen{};
     static int count = -1;
-    if (path.empty()) {
-        wchar_t exe[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        path = exe;
-        path.resize(path.find_last_of(L"\\/") + 1);
-        path += L"scripts\\.data\\maze_dyno.json";
-    }
+    static ULONGLONG looked = 0;
+    // Often enough for a press to feel immediate.
+    ULONGLONG clock = GetTickCount64();
+    if (clock - looked < 30) return count;
+    looked = clock;
     WIN32_FILE_ATTRIBUTE_DATA about;
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &about) || !CompareFileTime(&about.ftLastWriteTime, &seen)) return count;
     // Shared in every way, so VISE can replace the file meanwhile.
@@ -180,7 +210,7 @@ int ReadPresses() {
     CloseHandle(file);
     const char* key = ok ? strstr(text, "\"presses\"") : nullptr;
     const char* value = key ? strchr(key, ':') : nullptr;
-    if (value) count = (int)strtod(value + 1, nullptr), seen = about.ftLastWriteTime; // else half written: again next frame
+    if (value) count = (int)strtod(value + 1, nullptr), seen = about.ftLastWriteTime; // else half written: again next time
     return count;
 }
 
@@ -233,10 +263,10 @@ void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
 }
 
 // Whether a PNG is much wider than high, from its header. Up to 0.5.1 ours was a banner, and it stays when only the .asi is replaced.
-bool IsWidePicture(const std::string& path) {
+bool IsWidePicture(const std::wstring& path) {
     FILE* file = nullptr;
     unsigned char head[24] = {};
-    if (fopen_s(&file, path.c_str(), "rb") || !file) return false;
+    if (_wfopen_s(&file, path.c_str(), L"rb") || !file) return false;
     bool good = fread(head, 1, sizeof(head), file) == sizeof(head);
     fclose(file);
     auto number = [&](int at) { return head[at] << 24 | head[at + 1] << 16 | head[at + 2] << 8 | head[at + 3]; };
@@ -275,12 +305,14 @@ screens::Live ReadCar(Vehicle car, bool* shifting) {
     return live;
 }
 
-float WindowShape() {
+// The game's window while it is in front, else a height of 0.
+struct Window { float shape = 16.0f / 9, height = 0; };
+Window GameWindow() {
     HWND window = GetForegroundWindow();
     DWORD process = 0;
     RECT r{};
-    if (window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() && GetClientRect(window, &r) && r.right > 0 && r.bottom > 0) return (float)r.right / r.bottom;
-    return 16.0f / 9;
+    if (window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() && GetClientRect(window, &r) && r.right > 0 && r.bottom > 0) return {(float)r.right / r.bottom, (float)r.bottom};
+    return {};
 }
 
 void LogRun(const dyno::Result& r, uint32_t model, double game, double clock) {
@@ -318,9 +350,9 @@ constexpr int RUN_NUMBERS = 15, BEST_NUMBERS = 19; // a run's peaks come from it
 constexpr float MOST[] = {1e6f, 1e5f, 100, 100, 1000, 100, 100, 1000, 1000, 100, 100, 100, 100, 1000, 100, 1e8f, 1e5f, 1e6f, 1e5f};
 
 void WriteRuns(const std::map<uint32_t, dyno::Runs>& all) {
-    std::string path = PathNextToPlugin(".runs"), fresh = path + ".new";
+    std::wstring path = PathNextToPlugin(L".runs"), fresh = path + L".new";
     FILE* f = nullptr;
-    if (fopen_s(&f, fresh.c_str(), "w") != 0 || !f) {
+    if (_wfopen_s(&f, fresh.c_str(), L"w") != 0 || !f) {
         LogLine("a", "MazeDyno.runs can't be written: the runs last until the game closes.");
         return;
     }
@@ -347,7 +379,7 @@ void WriteRuns(const std::map<uint32_t, dyno::Runs>& all) {
     }
     bool ok = !ferror(f);
     ok &= fclose(f) == 0;
-    if (!ok || !MoveFileExA(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) LogLine("a", "MazeDyno.runs can't be written: the runs last until the game closes.");
+    if (!ok || !MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) LogLine("a", "MazeDyno.runs can't be written: the runs last until the game closes.");
 }
 
 void SaveRuns() {
@@ -356,7 +388,7 @@ void SaveRuns() {
 
 void LoadRuns() {
     FILE* f = nullptr;
-    if (fopen_s(&f, PathNextToPlugin(".runs").c_str(), "r") != 0 || !f) return;
+    if (_wfopen_s(&f, PathNextToPlugin(L".runs").c_str(), L"r") != 0 || !f) return;
     static char line[16384];
     dyno::Runs* runs = nullptr;
     dyno::Result* r = nullptr;
@@ -461,24 +493,17 @@ constexpr const char* GAME_FONT = "gta_art_deco_condensed_bold";
 
 int g_slow = 0; // frames of ours that took long
 
-float WindowHeight() {
-    HWND window = GetForegroundWindow();
-    DWORD process = 0;
-    RECT r{};
-    return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() && GetClientRect(window, &r) && r.bottom > 0 ? (float)r.bottom : 0;
-}
-
 void LoadGameFont() {
-    static bool done = false;
+    static bool done = false, asked = false;
     static int next = 0;
     static float height = 0;
     if (done) return;
-    if (!next && !GetPrivateProfileIntA("HUD", "GameFont", 1, PathNextToPlugin(".ini").c_str())) {
-        done = true;
-        return LogLine("a", "Letters: Windows' own, as MazeDyno.ini says.");
+    if (!asked) {
+        asked = true, done = !ReadIni(L"HUD", L"GameFont", 1);
+        if (done) return LogLine("a", "Letters: Windows' own, as MazeDyno.ini says.");
     }
     // Nothing can be measured until ViceHook has found the window.
-    if (!height && (!(height = WindowHeight()) || getTextWidthFont("HH", 0.1f, screens::BOLD) <= 0)) {
+    if (!height && (!(height = GameWindow().height) || getTextWidthFont("HH", 0.1f, screens::BOLD) <= 0)) {
         height = 0;
         return;
     }
@@ -505,7 +530,7 @@ void LoadGameFont() {
     letters.em = em, letters.cap = letters.glyphs['H' - 32].h;
     letters.ready = letters.cap > 0.5f * em && letters.cap < em;
     if (!next) {
-        float pair = getTextWidthFont("HH", 0.1f, screens::BOLD), line = getTextHeight("H", 0.1f, screens::BOLD) * 10, shape = WindowShape();
+        float pair = getTextWidthFont("HH", 0.1f, screens::BOLD), line = getTextHeight("H", 0.1f, screens::BOLD) * 10, shape = GameWindow().shape;
         for (int i = 0; i < 95; i++) {
             char text[4] = {'H', (char)(32 + i), 'H', 0};
             screens::g_font.widths[i] = std::max(0.0f, getTextWidthFont(text, 0.1f, screens::BOLD) - pair) * shape / 0.1f;
@@ -550,14 +575,18 @@ void ScriptMain() {
     double phoneTook = since();
     FinishUpdate(OwnFiles());
     screens::g_about = "Version " MOD_VERSION " by maze179";
-    screens::g_banner = IsWidePicture(PathNextToPlugin(".png"));
-    int logo = createTexture(PathNextToPlugin(".png").c_str());
+    screens::g_banner = IsWidePicture(PathNextToPlugin(L".png"));
+    int logo = createTexture(Utf8(PathNextToPlugin(L".png")).c_str());
     int name = layerBegin(0);
     screens::NamePage();
     layerEnd();
     int app = layerBegin(0);
     layerEnd();
     int presses = ReadPresses();
+    if (g_vise && presses < 0 && !Exists(ViseScripts() + L"maze_dyno.luau")) {
+        LogLine("a", "VISE runs the phone, but maze_dyno.luau isn't in its scripts folder: the app has no icon.");
+        showNotification("Maze Dyno: copy maze_dyno.luau and maze_dyno.png into VISE's scripts folder to get the app's icon.");
+    }
     StartUpdateCheck();
     LogLine("a", "Ready: %.1f ms for files, %.1f ms beside the game for the phone, %.1f ms for the rest. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", files, phoneTook, since(), logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
     double worked = 0, most = 0;
@@ -579,10 +608,9 @@ void ScriptMain() {
             ~Timer() {
                 QueryPerformanceCounter(&end);
                 double ms = (end.QuadPart - start.QuadPart) * 1000 / rate;
-                sum += ms, top = std::max(top, ms);
+                sum += ms, top = std::max(top, ms), g_slow += ms > 2;
 #ifdef DYNO_TEST_FONTS
                 static int slow = 0;
-                if (ms > 2) g_slow++;
                 if (ms > 2 && slow++ < 60) LogLine("a", "Slow frame: %.1f ms, app %d, page %d, state %d.", ms, (int)g_open, g_page, (int)g_run.state);
 #endif
             }
@@ -613,8 +641,12 @@ void ScriptMain() {
 
         bool shifting = false;
         Vehicle car = DrivenCar();
-        screens::Live live = ReadCar(car, &shifting);
-        if (car.valid()) model = ENTITY::GET_ENTITY_MODEL(car), g_shown = model;
+        // The car's numbers are only read while something shows or measures them.
+        bool shows = g_run.Active() || g_hud.on || (doneAt && clock - doneAt < 6000);
+        screens::Live live;
+        live.inCar = car.valid();
+        if (shows || phone || !loggedCar) live = ReadCar(car, &shifting);
+        if (car.valid() && (car != meterCar || shows || phone)) model = ENTITY::GET_ENTITY_MODEL(car), g_shown = model;
         if (car.valid() && !loggedCar) {
             loggedCar = true;
             LogLine("a", "First car %08X: %.0f rpm, idle %.0f, redline %.0f, gear %d, %.1f m/s, frame %.4f s.", model, live.rpm, live.idle, live.redline, live.gear, live.speed, step);
@@ -734,9 +766,12 @@ void ScriptMain() {
         int lit = g_lights.On() ? g_lights.Shown(time) : 0;
         if (lit > heard) Play(lit == 4 ? sounds::GREEN : sounds::LIGHT);
         heard = lit;
-        float shape = g_run.Active() || g_hud.on || doneAt ? WindowShape() : 1.78f;
+        // The messages of a run can stay up a little longer than its strip.
+        bool draws = g_run.Active() || g_hud.on || g_callouts.Any() || (doneAt && clock - doneAt < 6000);
+        Window window = draws ? GameWindow() : Window{};
+        float shape = window.shape;
         double beat = clock / 1000.0;
-        screens::g_shape = shape, screens::g_high = g_run.Active() || g_hud.on || doneAt ? std::max(720.0f, WindowHeight()) : 1080;
+        screens::g_shape = shape, screens::g_high = std::max(720.0f, window.height);
         if (g_run.Active() || (doneAt && clock - doneAt < 6000)) {
             int lights = g_lights.On() ? g_lights.Shown(time) : -1;
             if (g_hud.frame) screens::Frame(g_run.state, beat, shape);

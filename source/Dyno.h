@@ -61,7 +61,7 @@ inline std::vector<Point> CurveOf(const Sample* s, int count, float mass) {
         while (a > 0 && s[i].time - s[a - 1].time <= HALF_WINDOW) a--;
         while (b < count - 1 && s[b + 1].time - s[i].time <= HALF_WINDOW) b++;
         n = b - a + 1;
-        if (n < 5 || s[i].time - s[a].time < HALF_WINDOW / 2 || s[b].time - s[i].time < HALF_WINDOW / 2) continue;
+        if (n < 5 || s[i].rpm < 1 || s[i].time - s[a].time < HALF_WINDOW / 2 || s[b].time - s[i].time < HALF_WINDOW / 2) continue;
         auto energy = [&](int k) { return 0.5 * s[k].speed * s[k].speed + 9.81 * (s[k].height - s[i].height); };
         for (int k = a; k <= b; k++) meanT += s[k].time - s[i].time, meanE += energy(k);
         meanT /= n, meanE /= n;
@@ -264,7 +264,7 @@ public:
     float redline = 0;
     float ratios[12] = {}; // the gearbox's, by gear, 0 when not known
 
-    void Arm() { state = STOPPING, samples.clear(), result = live = {}; }
+    void Arm() { state = STOPPING, samples.clear(), samples.reserve(4096), result = live = {}; }
     void Cancel() { state = IDLE, samples.clear(); }
     bool Active() const { return state == STOPPING || state == READY || state == RUNNING || state == BRAKING; }
     // Ends the braking part early and keeps what the pull gave.

@@ -693,6 +693,7 @@ class Callouts {
 public:
     void Clear() { waiting.clear(), since = -1; }
     void Add(const Callout& c) { waiting.push_back(c); }
+    bool Any() const { return !waiting.empty(); }
     // Every frame, TIME in seconds.
     void Draw(double time, float shape) {
         if (waiting.empty()) return;
