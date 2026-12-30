@@ -19,6 +19,12 @@
 
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
+![A dyno on your phone](images/2-a-dyno-on-your-phone.jpg)
+![Did that upgrade work?](images/3-did-that-upgrade-work.jpg)
+![Watch it while you drive](images/4-watch-it-while-you-drive.jpg)
+![Every time from one run](images/6-every-time-from-one-run.jpg)
+![Which car is fastest?](images/8-which-car-is-fastest.jpg)
+
 ## 🆕 New in 1.0.0
 
 - The mod now works when its folder's path has letters that aren't in your Windows language, for example in your user name. Before, results and settings weren't kept there.
