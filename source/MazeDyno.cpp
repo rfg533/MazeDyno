@@ -22,10 +22,12 @@
 #include <string>
 #include <vector>
 #include "natives.h"
+#include "Notes.h"
+#include "Drive.h"
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "1.0.0"
+#define MOD_VERSION "1.0.1"
 
 namespace {
 
@@ -183,11 +185,30 @@ void Play(int sound) {
 bool g_vise = false;
 
 std::wstring ViseScripts() {
-    wchar_t exe[1024] = {};
-    GetModuleFileNameW(nullptr, exe, 1024);
-    std::wstring path = exe;
-    path.resize(path.find_last_of(L"\\/") + 1);
+    std::wstring path = maze::ViseFolder(); // it isn't always beside the program
+    if (path.empty()) path = maze::FolderOf(nullptr);
     return path + L"scripts\\";
+}
+
+// The icon's two files are in the plugin too, so they can't be forgotten. TRUE when they are in VISE's folder.
+bool BringIcon() {
+    bool good = true;
+    for (auto [name, id] : {std::pair{L"maze_dyno.png", "ICON"}, std::pair{L"maze_dyno.luau", "APP"}}) { // the script last, it asks for the picture
+        const std::wstring path = ViseScripts() + name;
+        if (maze::Exists(path)) continue;
+        CreateDirectoryW(ViseScripts().c_str(), nullptr);
+        HRSRC found = FindResourceA(g_module, id, (LPCSTR)RT_RCDATA);
+        HGLOBAL loaded = found ? LoadResource(g_module, found) : nullptr;
+        FILE* file = nullptr;
+        if (!loaded || _wfopen_s(&file, path.c_str(), L"wb") || !file) {
+            good = false;
+            continue;
+        }
+        good &= fwrite(LockResource(loaded), 1, SizeofResource(g_module, found), file) == SizeofResource(g_module, found);
+        good &= fclose(file) == 0;
+        LogLine("a", "The app's icon: %ls %s.", name, good ? "is in VISE's scripts folder now" : "couldn't be written");
+    }
+    return good;
 }
 
 int ReadPresses() {
@@ -227,6 +248,7 @@ void OnPhoneSelect(const char*, const char* json, void*) {
 bool g_pad = false; // the last key came from a pad
 
 void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+    maze::NoteKey(key, isUp);
     if (!isUp) g_pad = key >= VK_GAMEPAD_A && key <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;
     if (!g_open || wasDown || isUp) return;
     if (g_news) {
@@ -285,6 +307,14 @@ float Field(Vehicle car, const char* name, float otherwise) {
     return gameFieldGet(car, name, &v) && std::isfinite(v) ? (float)v : otherwise;
 }
 
+// Kilograms. ViceHook's number is the car's own, else the game's function gives it.
+float MassOf(Vehicle car) {
+    float mass = 0;
+    if (vehicleHandlingGet(car, VH_HANDLING_MASS, &mass) && std::isfinite(mass) && mass > 50) return mass;
+    mass = vh::invoke<float>(0xA558E927B96DD88Cull, car);
+    return std::isfinite(mass) && mass > 50 && mass < 200000 ? mass : 0;
+}
+
 // Reads the car. The gear counts from 1 for first.
 screens::Live ReadCar(Vehicle car, bool* shifting) {
     screens::Live live;
@@ -301,6 +331,14 @@ screens::Live ReadCar(Vehicle car, bool* shifting) {
     if (gear > -99 && first > -99) {
         live.gear = gear >= first ? (int)(gear - first) + 1 : gear == reverse ? -1 : 0;
         *shifting = target >= 0 && target != gear;
+    }
+    drive::Car own;
+    if ((live.redline <= 0 || gear <= -99) && drive::Read(&car, &own)) {
+        live.rpm = own.speed * dyno::RPM, live.redline = own.redline * dyno::RPM, live.idle = own.idle * dyno::RPM;
+        live.hasRpm = live.rpm > 1;
+        const int forward = own.ratios[0] < 0 ? 1 : 0; // the first is reverse
+        live.gear = own.gear >= forward ? own.gear - forward + 1 : -1;
+        *shifting = own.target != own.gear;
     }
     return live;
 }
@@ -554,6 +592,7 @@ void ScriptMain() {
         begin = now;
         return ms;
     };
+    if (!maze::OnlyOne("MazeDyno")) return; // in mods and in plugins
     LogLine("w", "Maze Dyno " MOD_VERSION);
     g_vise = GetModuleHandleW(L"vise_core.dll") != nullptr;
 #ifdef DYNO_TEST_VISE
@@ -582,11 +621,16 @@ void ScriptMain() {
     layerEnd();
     int app = layerBegin(0);
     layerEnd();
+    handset::Screen handScreen;
+    handScreen.Start([](const char* text) { LogLine("a", "%s", text); });
+    const bool onPhone = g_vise && ReadIni(L"Phone", L"OwnScreen", 1);
+    const float gamma = std::clamp(ReadIni(L"Phone", L"Darken", 220), 100, 300) / 100.0f; // the phone's screen glows, so it shows colours lighter
     int presses = ReadPresses();
-    if (g_vise && presses < 0 && !Exists(ViseScripts() + L"maze_dyno.luau")) {
-        LogLine("a", "VISE runs the phone, but maze_dyno.luau isn't in its scripts folder: the app has no icon.");
+    if (g_vise && !BringIcon()) {
+        LogLine("a", "VISE runs the phone, but maze_dyno.luau and maze_dyno.png couldn't be put in its scripts folder: the app has no icon.");
         showNotification("Maze Dyno: copy maze_dyno.luau and maze_dyno.png into VISE's scripts folder to get the app's icon.");
     }
+    maze::TellNews(PathNextToPlugin(L".ini").c_str(), MOD_VERSION, "What's new in Maze Dyno " MOD_VERSION, {"Revs, power and the phone screen work with VISE alone.", "The phone icon installs itself when you use VISE.", "Updates install from the plugins folder too."});
     StartUpdateCheck();
     LogLine("a", "Ready: %.1f ms for files, %.1f ms beside the game for the phone, %.1f ms for the rest. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", files, phoneTook, since(), logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
     double worked = 0, most = 0;
@@ -623,6 +667,19 @@ void ScriptMain() {
         ULONGLONG clock = GetTickCount64();
         float step = MISC::GET_FRAME_TIME();
         bool phone = phoneScreenOpen();
+        if (maze::Noting()) {
+            // After the other Maze mods, which use the same place on the screen.
+            static ULONGLONG ready = 0, quiet = 0;
+            const bool world = PLAYER::PLAYER_PED_ID().valid() && !CAM::IS_SCREEN_FADED_OUT() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE();
+            if (!world) ready = 0;
+            else if (!ready) ready = clock;
+            static ULONGLONG asked = 0;
+            if (world && clock - asked > 250) {
+                asked = clock;
+                if (maze::OthersFirst({"MazeSpeedworksUpdating", "MazeEnginesUpdating", "MazeWheelsUpdating", "MazeExhaustsUpdating"})) quiet = clock;
+            }
+            if (world && !phone && clock - ready > 20000 && clock - quiet > 1000) maze::ShowNote(g_module, clock);
+        }
         bool focus = !g_vise && phone && phoneFocusedApp() == APP;
         if (phone && !wasOpen && phoneOpens++ < 3 && !g_vise) LogLine("a", "Phone opened, our tile was put on it %d times.", phoneAppShown(APP));
         if (phone && g_vise) {
@@ -647,8 +704,10 @@ void ScriptMain() {
         live.inCar = car.valid();
         if (shows || phone || !loggedCar) live = ReadCar(car, &shifting);
         if (car.valid() && (car != meterCar || shows || phone)) model = ENTITY::GET_ENTITY_MODEL(car), g_shown = model;
-        if (car.valid() && !loggedCar) {
+        if (car.valid() && live.redline <= 0) drive::Look(); // ViceHook doesn't tell, so the game is asked
+        if (car.valid() && !loggedCar && drive::g_state != 1) {
             loggedCar = true;
+            LogLine("a", "Engine and gears from %s (%d, %.0f ms beside the game). Mass %.0f kg.", drive::g_state == 0 ? "ViceHook" : drive::g_state == 2 ? "the game" : "nowhere", (int)drive::g_state, drive::g_tookMs, MassOf(car));
             LogLine("a", "First car %08X: %.0f rpm, idle %.0f, redline %.0f, gear %d, %.1f m/s, frame %.4f s.", model, live.rpm, live.idle, live.redline, live.gear, live.speed, step);
         }
 
@@ -696,7 +755,7 @@ void ScriptMain() {
         bool measure = car.valid() && step > 0 && (g_run.Active() || g_hud.on);
         if (measure) {
             time += step;
-            vehicleHandlingGet(car, VH_HANDLING_MASS, &mass);
+            mass = MassOf(car);
             sample = {time, live.speed, ENTITY::GET_ENTITY_COORDS(car, TRUE).z, live.rpm, live.gear, shifting};
         }
         if (!car.valid() || car != meterCar) g_meter.Clear();
@@ -711,9 +770,14 @@ void ScriptMain() {
             } else if (measure && !endNow) {
                 dyno::State before = g_run.state;
                 g_run.redline = live.redline;
+                drive::Car geared;
                 for (int gear = 1; gear < 12 && before != dyno::RUNNING && before != dyno::BRAKING; gear++) {
                     float ratio = 0;
-                    g_run.ratios[gear] = vehicleHandlingGet(car, VH_HANDLING_GEAR_RATIO(gear), &ratio) && std::isfinite(ratio) && ratio > 0 ? ratio : 0;
+                    if (!vehicleHandlingGet(car, VH_HANDLING_GEAR_RATIO(gear), &ratio) || !(ratio > 0)) {
+                        if (gear == 1) drive::Read(&car, &geared);
+                        ratio = geared.ratios[geared.ratios[0] < 0 ? gear : gear - 1];
+                    }
+                    g_run.ratios[gear] = std::isfinite(ratio) && ratio > 0 ? ratio : 0;
                 }
                 dyno::Result had = g_run.live;
                 ended = g_run.Feed(sample, mass);
@@ -785,12 +849,20 @@ void ScriptMain() {
             screens::DrawHud(g_hud, live, g_meter.power, g_meter.torque, it == g_runs.end() ? nullptr : &it->second.last, shape, g_run.state, beat, g_run.Seconds());
         }
 
+        bool inHand = false; // on the phone's own screen, else ViceHook draws it
+        if (onPhone) {
+            if (g_open) inHand = handScreen.Show(paper::g_studio, clock);
+            else if (handScreen.Holds()) handScreen.Close(clock), paper::g_studio.Forget();
+            else handScreen.Close(clock);
+        }
         if (g_open && clock - drawnAt >= 50) {
             drawnAt = clock;
             auto it = g_runs.find(g_shown);
             const dyno::Runs* runs = it == g_runs.end() ? nullptr : &it->second;
             screens::g_button = !g_pad ? screens::BUTTON_NONE : getPadKind() == VH_PAD_PLAYSTATION ? screens::BUTTON_CROSS : screens::BUTTON_A;
-            layerBegin(app);
+            std::vector<paper::Mark> page;
+            if (inHand) paper::g_page = &page;
+            else layerBegin(app);
             screens::g_shape = 0.5f, screens::g_high = 1024;
             if (g_news && news.state != screens::NEWS_NONE) screens::NewsPage(logo, news, g_answer);
             else if (g_page == screens::PAGE_LIVE) screens::LivePage(logo, live, g_run.state, g_action, news, g_hud.units);
@@ -798,9 +870,10 @@ void ScriptMain() {
             else if (g_page == screens::PAGE_TIMES) screens::TimesPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar);
             else if (g_page == screens::PAGE_RANK) screens::RankPage(logo, screens::Rank(g_runs, g_rankBy, g_hud.units, g_shown), g_rankBy, g_rankFirst, g_hud.units);
             else screens::GraphPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar, screens::CarName(g_shown));
-            layerEnd();
+            if (inHand) paper::g_page = nullptr, paper::g_studio.Ask(std::move(page), PathNextToPlugin(L".png"), gamma);
+            else layerEnd();
         }
-        int want = g_open ? app : focus ? name : 0;
+        int want = g_open && !inHand ? app : focus ? name : 0;
         if (want != up) {
             if (!phoneScreenShow(want) && want) LogLine("a", "The phone's screen can't be drawn on.");
             up = want;
@@ -818,6 +891,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         keyboardHandlerRegister(OnKey);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_updateStop = true;
+        maze::LetGo();
         keyboardHandlerUnregister(OnKey);
         scriptUnregister(module);
     }

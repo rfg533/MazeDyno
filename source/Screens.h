@@ -6,6 +6,7 @@
 #include <vector>
 #include "Dyno.h"
 #include "Names.h"
+#include "Phone.h"
 
 namespace screens {
 
@@ -43,7 +44,7 @@ inline void Write(const char* t, float x, float y, float size, uint32_t c, int a
     // How strong white has to be to look like this colour on the dark panels.
     float strong = c >> 8 == WHITE >> 8 ? 0.93f : c >> 8 == SOFT >> 8 ? 0.64f : 0;
     const Letters* from = nullptr;
-    if (strong > 0 && font == BOLD && *t)
+    if (strong > 0 && font == BOLD && *t && !paper::g_page)
         for (const Letters& l : g_font.sizes) if (l.ready && (!from || from->em < size * g_high * 0.9f)) from = &l;
     float width = 0, room = 0;
     for (const char* p = t; from && *p; p++) {

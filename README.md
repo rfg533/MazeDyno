@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-1.0.0-ff4fb4)
+![Version](https://img.shields.io/badge/version-1.0.1-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -25,7 +25,18 @@ Did that engine swap really make the car faster? Open **Maze Dyno** on your phon
 ![Every time from one run](images/6-every-time-from-one-run.jpg)
 ![Which car is fastest?](images/8-which-car-is-fastest.jpg)
 
-## 🆕 New in 1.0.0
+## 🆕 New in 1.0.1
+
+- Revs, gear, power and the graph now also work if you only have VISE. Before, the app showed 0 rpm there.
+- With VISE the app is now on the phone's own screen instead of beside the phone.
+- With VISE the phone icon installs itself. You no longer copy two extra files.
+- The updater also works when the mod is in the plugins folder.
+- After an update, the mod shows what's new once. Hold the button to close it.
+- Runs are measured as before, and your results and settings are kept.
+
+> **Is the mod in your `plugins` folder?** Then 1.0.0 can't replace itself. Close the game and copy the new files by hand this one time.
+
+## 🔧 New in 1.0.0
 
 - The mod now works when its folder's path has letters that aren't in your Windows language, for example in your user name. Before, results and settings weren't kept there.
 - Less work for the game while the HUD is off and no run is measured.
@@ -79,16 +90,24 @@ Left and right change the page. Up and down change what select does, scroll the 
 ## 📋 Requirements
 
 - 🎮 Game build **1.0.2.1**
-- 🪝 [**ViceHook**](https://github.com/0x000NULL/vicehook/releases) 0.33.0 or newer
-- 📱 **VISE** 1.0.1 is optional. If you have it, the icon needs the two files from the `scripts` folder
+- 🪝 [**ViceHook**](https://github.com/0x000NULL/vicehook/releases) 0.33.0 or newer, or only VISE, which has a ViceHook of its own
+- 📱 **VISE** is optional if you have ViceHook. With VISE the app is on the phone's own screen
 
-Made with VODKA 0.9.2, ViceHook 0.35.0 and VISE 1.0.1. The icon without VISE, other launchers and older ViceHook versions haven't been tested in the game, so reports are welcome.
+Tested with VODKA 0.9.2 and VISE 1.2.2, both with ViceHook 0.38.1 and with VISE alone. Other launchers are untested, so reports are welcome.
 
 ## 🔧 Installation
 
 1. 📥 Close the game and download the ZIP from [Releases](../../releases/latest).
-2. 📂 Copy `MazeDyno.asi` and `MazeDyno.png` from the `mods` folder into the folder that contains `ViceHook.dll`. This is your launcher's mods folder, not the game folder.
-3. 📱 If you use VISE, copy `maze_dyno.luau` and `maze_dyno.png` from the `scripts` folder into VISE's `scripts` folder.
+2. 📂 Open the folder of your launcher, not the game folder. For VODKA it is `%LOCALAPPDATA%\VODKA`.
+3. 🔎 Look in its `mods` folder and copy the files:
+
+| Is `ViceHook.dll` there? | What to copy |
+|---|---|
+| **Yes** | Everything from the ZIP's `mods` folder into your `mods` folder |
+| **No, you only have VISE** | `MazeDyno.asi` and `MazeDyno.png` into `plugins`, which is next to `mods` |
+
+Use one of the two, never both.
+
 4. 🏁 Start the game and open the phone. The icon is a brake disc. It can be on the second page.
 
 Updating or removing the mod? See [INSTALL.txt](INSTALL.txt).
@@ -109,7 +128,7 @@ Updating or removing the mod? See [INSTALL.txt](INSTALL.txt).
 
 ## 🐞 Something doesn't work?
 
-[Open an issue](../../issues) with the car's name and your `MazeDyno.log`, which is next to the mod. No icon while you use VISE? Check that both files are in VISE's `scripts` folder.
+[Open an issue](../../issues) with the car's name and your `MazeDyno.log`, which is next to the mod. No icon while you use VISE? Start the game a second time. If it's still missing, INSTALL.txt says which two files to copy.
 
 ## 🏎️ Want something to measure?
 

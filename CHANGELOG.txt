@@ -2,6 +2,18 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+1.0.1
+- Revs, gear, power and the graph now also work if you only have VISE.
+  Before, the app showed 0 rpm there.
+- With VISE the app is now on the phone's own screen instead of beside
+  the phone.
+- With VISE the phone icon installs itself. You no longer copy two extra
+  files.
+- The updater also works when the mod is in the plugins folder.
+- After an update, the mod shows what's new once. Hold the button to
+  close it.
+- Runs are measured as before, and your results and settings are kept.
+
 1.0.0
 - The mod now works when its folder's path has letters that aren't in
   your Windows language, for example in your user name. Before,

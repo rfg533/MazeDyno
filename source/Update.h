@@ -149,7 +149,20 @@ bool InstallFiles(const std::vector<UpdateFile>& files) {
         const std::wstring &target = files[i].target, fresh = target + L".new", next = target + L".next";
         bool had = Exists(target);
         if (had) good = CopyFileW(target.c_str(), (target + L".old").c_str(), FALSE);
-        if (good && MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        bool placed = good && MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        if (good && !placed && had && i + 1 == files.size()) {
+            // VISE runs the plugin itself, not a copy. Windows doesn't replace a running file, but lets it be renamed.
+            const std::wstring old = target + L".old";
+            if (MoveFileExW(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                placed = MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH);
+                if (!placed) {
+                    const DWORD why = GetLastError();
+                    MoveFileExW(old.c_str(), target.c_str(), 0);
+                    SetLastError(why);
+                }
+            }
+        }
+        if (placed) {
             DeleteFileW(next.c_str()); // from an update before this one
             done.push_back({target, had});
             continue;
@@ -178,9 +191,12 @@ std::vector<UpdateFile> OwnFiles() {
     files.push_back({"MazeDyno.png", folder + L"MazeDyno-update-test.png"});
     files.push_back({"MazeDyno.asi", folder + L"MazeDyno-update-test.asi"});
 #else
-    for (const wchar_t* scripts : {L"..\\scripts\\", L"scripts\\"}) {
+    std::vector<std::wstring> folders{folder + L"..\\scripts\\", folder + L"scripts\\"};
+    const std::wstring vise = maze::ViseFolder() + L"scripts\\";
+    if (vise.size() > 8 && !maze::SameFolder(folders[0], vise) && !maze::SameFolder(folders[1], vise)) folders.push_back(vise);
+    for (const std::wstring& scripts : folders) {
         for (const wchar_t* name : {L"maze_dyno.png", L"maze_dyno.luau"}) {
-            std::wstring file = folder + scripts + name, plain = name;
+            std::wstring file = scripts + name, plain = name;
             std::string ascii;
             for (wchar_t c : plain) ascii += (char)c;
             if (Exists(file)) files.push_back({ascii, file});
