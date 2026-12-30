@@ -17,6 +17,8 @@
 
 ---
 
+> **🌴 Easy install:** [Maze Center](https://github.com/rfg533/MazeCenter/releases/latest) installs and updates all Maze mods for you and picks the right folders.
+
 Did that engine swap really make the car faster? Open **Maze Dyno** on your phone, floor it on a long road and see the car's power and torque on a graph. Fit new parts, run it again and compare. 🌅
 
 ![A dyno on your phone](images/2-a-dyno-on-your-phone.jpg)
