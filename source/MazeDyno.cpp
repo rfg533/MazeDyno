@@ -22,12 +22,13 @@
 #include <string>
 #include <vector>
 #include "natives.h"
+#include "Lang.h"
 #include "Notes.h"
 #include "Drive.h"
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "1.0.1"
+#define MOD_VERSION "1.0.5"
 
 namespace {
 
@@ -261,6 +262,8 @@ void OnKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     int page = g_page;
     if (key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT) g_page = std::max(g_page - 1, 0);
     if (key == VK_RIGHT || key == VK_GAMEPAD_DPAD_RIGHT) g_page = std::min(g_page + 1, screens::PAGES - 1);
+    static int turns = 0;
+    if (page != g_page && turns++ < 60) LogLine("a", "Tab %d to %d by key %X at %llu.", page, g_page, (unsigned)key, GetTickCount64());
     if (page != g_page) g_action = screens::ACT_RUN, Play(sounds::TAB);
     int step = key == VK_UP || key == VK_GAMEPAD_DPAD_UP ? -1 : key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN ? 1 : 0;
     if (!step) return;
@@ -526,6 +529,87 @@ void Look() {
     else phoneScreenOpen(), g_looked = true;
 }
 
+// ---- The language ----
+//
+// [Language] Use in MazeDyno.ini is auto, or a language's code. Auto goes by the texts of the messages in the player's phone.
+// Until there are enough of them it is what Maze Speedworks found in the workshop, and then the language of Windows.
+bool g_autoLanguage = true;
+
+int LanguageOf(const char* code) {
+    for (int i = 0; i < maze::LANGUAGE_COUNT; i++) if (!_stricmp(code, maze::LANGUAGE_CODES[i])) return i;
+    return -1;
+}
+
+void ReadLanguage() {
+    const std::wstring ini = PathNextToPlugin(L".ini");
+    auto read = [](const std::wstring& path, const char* key) {
+        wchar_t raw[16] = {};
+        GetPrivateProfileStringW(L"Language", std::wstring(key, key + strlen(key)).c_str(), L"", raw, 16, path.c_str());
+        return Utf8(raw);
+    };
+    const std::string use = read(ini, "Use");
+    if (use.empty()) WritePrivateProfileStringW(L"Language", L"Use", L"auto", ini.c_str());
+    int language = LanguageOf(use.c_str());
+    const char* by = "MazeDyno.ini";
+    g_autoLanguage = language < 0;
+    if (language < 0) language = LanguageOf(read(ini, "Found").c_str()), by = "the last game";
+    if (language < 0) {
+        std::wstring other = ini;
+        const size_t at = other.rfind(L"MazeDyno.ini");
+        if (at != std::wstring::npos) language = LanguageOf(read(other.replace(at, 12, L"MazeSpeedworks.ini"), "Found").c_str()), by = "Maze Speedworks";
+    }
+    if (language < 0) {
+        by = "Windows";
+        switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+        case LANG_POLISH: language = maze::POLISH; break;
+        case LANG_GERMAN: language = maze::GERMAN; break;
+        case LANG_FRENCH: language = maze::FRENCH; break;
+        case LANG_SPANISH: language = maze::SPANISH; break;
+        case LANG_PORTUGUESE: language = maze::PORTUGUESE; break;
+        default: language = maze::ENGLISH;
+        }
+    }
+    maze::g_language = language;
+    LogLine("a", "Language: \"%s\" by %s.", maze::LANGUAGE_CODES[language], by);
+}
+
+// Looked at every few seconds, so it also follows a change while playing. The script's own thread only.
+void FollowLanguage(ULONGLONG clock) {
+    static ULONGLONG looked = 0;
+    static int before = -1;
+    if (!g_autoLanguage || clock - looked < 5000) return;
+    looked = clock;
+    static const HMODULE hook = [] {
+        HMODULE found = nullptr; // whatever its file is called: where one of its functions is
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&showNotification, &found);
+        return found;
+    }();
+    static const auto threads = hook ? (int (*)(VhPhoneThread*, int))GetProcAddress(hook, "phoneThreads") : nullptr;
+    static const auto messages = hook ? (int (*)(uint32_t, uint32_t*, int))GetProcAddress(hook, "phoneMessages") : nullptr;
+    maze::textLabel = hook ? (int (*)(uint32_t, char*, int))GetProcAddress(hook, "textLabelGet") : nullptr;
+    if (!threads || !messages || !maze::textLabel) return;
+    VhPhoneThread all[24] = {};
+    std::vector<uint32_t> labels;
+    const int count = std::min(threads(all, 24), 24);
+    for (int i = 0; i < count && labels.size() < 120; i++) {
+        uint32_t keys[24] = {};
+        const int n = std::min(messages(all[i].thread, keys, 24), 24);
+        for (int k = 0; k < n; k++) labels.push_back(keys[k]);
+    }
+    std::string why;
+    int letters = 0;
+    const int language = maze::GuessLanguage(labels, &why, &letters);
+    // Little text without the signs of another language isn't English yet.
+    if (language == maze::ENGLISH && letters < 600) return;
+    const bool sure = language == before;
+    before = language;
+    if (!sure || language == maze::g_language) return;
+    LogLine("a", "Language: \"%s\" by %d messages, %d letters (%s).", maze::LANGUAGE_CODES[language], (int)labels.size(), letters, why.c_str());
+    maze::g_language = language;
+    const std::string code = maze::LANGUAGE_CODES[language];
+    WritePrivateProfileStringW(L"Language", L"Found", std::wstring(code.begin(), code.end()).c_str(), PathNextToPlugin(L".ini").c_str());
+}
+
 // The game's letters, once ViceHook has them ready. GameFont=0 in MazeDyno.ini keeps Windows' own.
 constexpr const char* GAME_FONT = "gta_art_deco_condensed_bold";
 
@@ -559,9 +643,9 @@ void LoadGameFont() {
         return LogLine("a", "Letters: Windows' own instead of the game's at %.0f: %s", em, why);
     }
     int count = 0;
-    for (int i = 0; i < 95; i++) {
+    for (int i = 0; i < screens::GLYPHS; i++) {
         VhAtlasPlace p{};
-        if (!gameAtlasAtGlyph(GAME_FONT, em, GAME_FONT, 32 + i, &p)) continue;
+        if (!gameAtlasAtGlyph(GAME_FONT, em, GAME_FONT, screens::CodeOf(i), &p)) continue;
         letters.glyphs[i] = {(float)p.x, (float)p.y, (float)p.w, (float)p.h, p.originX, p.originY, p.advance};
         count++;
     }
@@ -569,14 +653,16 @@ void LoadGameFont() {
     letters.ready = letters.cap > 0.5f * em && letters.cap < em;
     if (!next) {
         float pair = getTextWidthFont("HH", 0.1f, screens::BOLD), line = getTextHeight("H", 0.1f, screens::BOLD) * 10, shape = GameWindow().shape;
-        for (int i = 0; i < 95; i++) {
-            char text[4] = {'H', (char)(32 + i), 'H', 0};
+        for (int i = 0; i < screens::GLYPHS; i++) {
+            const int code = screens::CodeOf(i);
+            char text[5] = {'H', (char)code, 'H', 0};
+            if (code > 127) text[1] = (char)(0xC0 | code >> 6), text[2] = (char)(0x80 | (code & 63)), text[3] = 'H';
             screens::g_font.widths[i] = std::max(0.0f, getTextWidthFont(text, 0.1f, screens::BOLD) - pair) * shape / 0.1f;
         }
         if (line > 0.8f && line < 1.6f) screens::g_font.line = line;
     }
     preloadTextures(&letters.texture, 1);
-    LogLine("a", "Letters: %s at %.0f, %d of 95, %s. Picture %d of %d x %d, capital %.0f high, window %.0f high.", GAME_FONT, em, count, letters.ready ? "in use" : "not used", letters.texture, width, high, letters.cap, height);
+    LogLine("a", "Letters: %s at %.0f, %d of %d, %s. Picture %d of %d x %d, capital %.0f high, window %.0f high.", GAME_FONT, em, count, screens::GLYPHS, letters.ready ? "in use" : "not used", letters.texture, width, high, letters.cap, height);
     screens::g_font.sizes[next] = letters;
     done = ++next == (height > 1300 ? 3 : 2);
 }
@@ -598,9 +684,11 @@ void ScriptMain() {
 #ifdef DYNO_TEST_VISE
     g_vise = true;
 #endif
+    ReadLanguage();
+    screens::g_measure = [](const char* text, int font) { return getTextWidthFont(text, 0.1f, font) * GameWindow().shape / 0.1f; };
     if (!g_vise && !phoneAppAdd(APP, ICON)) {
         LogLine("a", "The app can't be added to the phone: ViceHook.log says why.");
-        showNotification("Maze Dyno: the app can't be added to the phone");
+        showNotification(maze::T("Maze Dyno: the app can't be added to the phone").c_str());
         return;
     }
     if (!eventSubscribe(g_module, "phone_select", OnPhoneSelect, nullptr)) LogLine("a", "No phone_select event.");
@@ -628,9 +716,9 @@ void ScriptMain() {
     int presses = ReadPresses();
     if (g_vise && !BringIcon()) {
         LogLine("a", "VISE runs the phone, but maze_dyno.luau and maze_dyno.png couldn't be put in its scripts folder: the app has no icon.");
-        showNotification("Maze Dyno: copy maze_dyno.luau and maze_dyno.png into VISE's scripts folder to get the app's icon.");
+        showNotification(maze::T("Maze Dyno: copy maze_dyno.luau and maze_dyno.png into VISE's scripts folder to get the app's icon.").c_str());
     }
-    maze::TellNews(PathNextToPlugin(L".ini").c_str(), MOD_VERSION, "What's new in Maze Dyno " MOD_VERSION, {"Revs, power and the phone screen work with VISE alone.", "The phone icon installs itself when you use VISE.", "Updates install from the plugins folder too."});
+    maze::TellNews(PathNextToPlugin(L".ini").c_str(), MOD_VERSION, "What's new in Maze Dyno " MOD_VERSION, {"The app speaks your game's language now.", "English, German, French, Spanish, Portuguese and Polish.", "Choose another one with Use in MazeDyno.ini."});
     StartUpdateCheck();
     LogLine("a", "Ready: %.1f ms for files, %.1f ms beside the game for the phone, %.1f ms for the rest. Picture %d, layers %d and %d. Icon from %s, %d presses so far, runs of %d cars kept.", files, phoneTook, since(), logo, name, app, g_vise ? "VISE" : "ViceHook", presses, (int)g_runs.size());
     double worked = 0, most = 0;
@@ -665,6 +753,7 @@ void ScriptMain() {
         }
         LoadGameFont();
         ULONGLONG clock = GetTickCount64();
+        FollowLanguage(clock);
         float step = MISC::GET_FRAME_TIME();
         bool phone = phoneScreenOpen();
         if (maze::Noting()) {
@@ -714,8 +803,8 @@ void ScriptMain() {
         screens::Update news = UpdateNews();
         if (news.state != toldNews && car.valid()) {
             toldNews = news.state;
-            if (news.state == screens::NEWS_OUT) showNotification(("Maze Dyno " + std::string(news.tag) + " is out. Open the app on your phone to get it.").c_str());
-            if (news.state == screens::NEWS_READY) showNotification(("Maze Dyno " + std::string(news.tag) + " is ready. It starts with the next game.").c_str());
+            if (news.state == screens::NEWS_OUT) showNotification(maze::T("Maze Dyno " + std::string(news.tag) + " is out. Open the app on your phone to get it.").c_str());
+            if (news.state == screens::NEWS_READY) showNotification(maze::T("Maze Dyno " + std::string(news.tag) + " is ready. It starts with the next game.").c_str());
         }
 
         // The message comes when the app opens and at each new step. It stays away from a run. One with a question comes back
@@ -852,7 +941,6 @@ void ScriptMain() {
         bool inHand = false; // on the phone's own screen, else ViceHook draws it
         if (onPhone) {
             if (g_open) inHand = handScreen.Show(paper::g_studio, clock);
-            else if (handScreen.Holds()) handScreen.Close(clock), paper::g_studio.Forget();
             else handScreen.Close(clock);
         }
         if (g_open && clock - drawnAt >= 50) {
@@ -861,7 +949,8 @@ void ScriptMain() {
             const dyno::Runs* runs = it == g_runs.end() ? nullptr : &it->second;
             screens::g_button = !g_pad ? screens::BUTTON_NONE : getPadKind() == VH_PAD_PLAYSTATION ? screens::BUTTON_CROSS : screens::BUTTON_A;
             std::vector<paper::Mark> page;
-            if (inHand) paper::g_page = &page;
+            std::vector<paper::Part> parts;
+            if (inHand) paper::g_page = &page, paper::g_parts = &parts, news.share = std::floor(news.share * 5) / 5; // few different pages
             else layerBegin(app);
             screens::g_shape = 0.5f, screens::g_high = 1024;
             if (g_news && news.state != screens::NEWS_NONE) screens::NewsPage(logo, news, g_answer);
@@ -870,8 +959,10 @@ void ScriptMain() {
             else if (g_page == screens::PAGE_TIMES) screens::TimesPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar);
             else if (g_page == screens::PAGE_RANK) screens::RankPage(logo, screens::Rank(g_runs, g_rankBy, g_hud.units, g_shown), g_rankBy, g_rankFirst, g_hud.units);
             else screens::GraphPage(logo, runs, g_run.state, g_action, g_hud.units, live.inCar, screens::CarName(g_shown));
-            if (inHand) paper::g_page = nullptr, paper::g_studio.Ask(std::move(page), PathNextToPlugin(L".png"), gamma);
-            else layerEnd();
+            if (inHand) {
+                paper::g_page = nullptr, paper::g_parts = nullptr;
+                handScreen.Want(paper::g_studio, std::move(page), std::move(parts), PathNextToPlugin(L".png"), gamma);
+            } else layerEnd();
         }
         int want = g_open && !inHand ? app : focus ? name : 0;
         if (want != up) {

@@ -3,8 +3,10 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "Dyno.h"
+#include "Lang.h"
 #include "Names.h"
 #include "Phone.h"
 
@@ -25,31 +27,65 @@ struct Live {
 // white picture for each of a few sizes, and drawing a part of a picture costs next to nothing. Such a part can't be coloured, so
 // other colours, and everything until the letters are there, are in Windows' Bahnschrift, which looks much the same.
 struct Glyph { float x, y, w, h, penX, penY, advance; }; // in the picture's pixels
+// After the 95 of plain English: the letters of the other languages.
+constexpr uint16_t MORE[] = {0xA1, 0xBF, 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC7, 0xC8, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF, 0xD1, 0xD3, 0xD4, 0xD5, 0xD6, 0xD9, 0xDA, 0xDB, 0xDC, 0xDF, 0xE0, 0xE1, 0xE2, 0xE3,
+                             0xE4, 0xE7, 0xE8, 0xE9, 0xEA, 0xEB, 0xED, 0xEE, 0xEF, 0xF1, 0xF3, 0xF4, 0xF5, 0xF6, 0xF9, 0xFA, 0xFB, 0xFC, 0x104, 0x105, 0x106, 0x107, 0x118, 0x119, 0x141, 0x142, 0x143, 0x144,
+                             0x152, 0x153, 0x15A, 0x15B, 0x179, 0x17A, 0x17B, 0x17C};
+constexpr int GLYPHS = 95 + (int)std::size(MORE);
+constexpr int CodeOf(int glyph) { return glyph < 95 ? 32 + glyph : MORE[glyph - 95]; }
+
+// The glyph of the letter at P, which moves on to the next. -1 when it isn't one of them.
+inline int GlyphAt(const char*& p) {
+    const unsigned char a = (unsigned char)*p++;
+    if (a < 0x80) return a >= 32 && a < 127 ? a - 32 : -1;
+    if ((a & 0xE0) != 0xC0 || (*p & 0xC0) != 0x80) return -1;
+    const int code = (a & 31) << 6 | (*p++ & 63);
+    const uint16_t* at = std::lower_bound(std::begin(MORE), std::end(MORE), code);
+    return at != std::end(MORE) && *at == code ? 95 + (int)(at - MORE) : -1;
+}
 struct Letters {
     bool ready = false;
     int texture = 0;
     float em = 0, cap = 0; // the size of the letters and how high a capital is, in the picture's pixels
-    Glyph glyphs[95] = {}; // from the space on
+    Glyph glyphs[GLYPHS] = {}; // from the space on
 };
 constexpr int LETTER_SIZES = 3;
 struct GameFont {
     Letters sizes[LETTER_SIZES]; // from small to large
     float line = 1.2f;     // how high ViceHook makes a line of Bahnschrift of size 1
-    float widths[95] = {}; // Bahnschrift's, for a size of 1. The layout is made for them, so no text gets wider
+    float widths[GLYPHS] = {}; // Bahnschrift's, for a size of 1. The layout is made for them, so no text gets wider
 };
 inline GameFont g_font;
 inline float g_shape = 0.5f, g_high = 1024; // what is drawn on, the phone's screen or the window: width by height, and its height in pixels
 
-inline void Write(const char* t, float x, float y, float size, uint32_t c, int align, int font) {
+// How wide a text is for a size of 1. Set once the window is there.
+inline float (*g_measure)(const char*, int) = nullptr;
+inline float Wide(const std::string& text, int font) {
+    static std::unordered_map<std::string, float> known;
+    if (known.size() > 3000) known.clear();
+    auto [at, added] = known.try_emplace((char)('0' + font) + text, 0.0f);
+    if (added) at->second = g_measure(text.c_str(), font);
+    return at->second;
+}
+
+// ROOM is how wide it can be, in what it is drawn on. The other languages need more letters than English, so theirs get
+// smaller when they have to.
+inline void Write(const char* text, float x, float y, float size, uint32_t c, int align, int font, float room_ = 0) {
+    const std::string said = maze::T(text);
+    const char* t = said.c_str();
+    if (maze::g_language != maze::ENGLISH && room_ > 0 && *t && g_measure) {
+        const float need = Wide(said, font) * size / g_shape * 1.03f;
+        if (need > room_) y += size * (1 - room_ / need) * 0.6f, size *= room_ / need;
+    }
     // How strong white has to be to look like this colour on the dark panels.
     float strong = c >> 8 == WHITE >> 8 ? 0.93f : c >> 8 == SOFT >> 8 ? 0.64f : 0;
     const Letters* from = nullptr;
     if (strong > 0 && font == BOLD && *t && !paper::g_page)
         for (const Letters& l : g_font.sizes) if (l.ready && (!from || from->em < size * g_high * 0.9f)) from = &l;
     float width = 0, room = 0;
-    for (const char* p = t; from && *p; p++) {
-        int i = (unsigned char)*p - 32;
-        if (i < 0 || i >= 95 || from->glyphs[i].advance <= 0) from = nullptr;
+    for (const char* p = t; from && *p;) {
+        int i = GlyphAt(p);
+        if (i < 0 || from->glyphs[i].advance <= 0) from = nullptr;
         else width += from->glyphs[i].advance, room += g_font.widths[i];
     }
     if (!from) return drawTextFont(t, x, y, size, c, align, font);
@@ -57,16 +93,20 @@ inline void Write(const char* t, float x, float y, float size, uint32_t c, int a
     float scale = 0.71f / 1.2f * g_font.line * size / from->cap, wide = scale / g_shape;
     if (room > 0 && width * scale > room * size) wide *= room * size / (width * scale);
     float pen = x - (align == 1 ? 0.5f : align == 2 ? 1.0f : 0.0f) * width * wide, base = y + 0.894f / 1.2f * g_font.line * size;
-    for (const char* p = t; *p; p++) {
-        const Glyph& g = from->glyphs[(unsigned char)*p - 32];
-        if (g.w > 0 && *p != ' ') drawImagePart(from->texture, g.x, g.y, g.w, g.h, pen - g.penX * wide, base - g.penY * scale, g.w * wide, g.h * scale, strong * (c & 255) / 255);
+    for (const char* p = t; *p;) {
+        const int i = GlyphAt(p);
+        const Glyph& g = from->glyphs[i];
+        if (g.w > 0 && i) drawImagePart(from->texture, g.x, g.y, g.w, g.h, pen - g.penX * wide, base - g.penY * scale, g.w * wide, g.h * scale, strong * (c & 255) / 255);
         pen += g.advance * wide;
     }
 }
 
 // The phone's screen is 512 by 1024, so everything below is in its pixels.
 inline void Box(float x, float y, float w, float h, uint32_t c) { drawRect(x / 512, y / 1024, w / 512, h / 1024, c); }
-inline void Text(const char* t, float x, float y, float size, uint32_t c, int align = 0, int font = BOLD) { Write(t, x / 512, y / 1024, size / 1024, c, align, font); }
+inline void Text(const char* t, float x, float y, float size, uint32_t c, int align = 0, int font = BOLD, float room = 0) {
+    if (!room) room = align == 0 ? 490 - x : align == 1 ? 2 * std::min(x - 26, 486 - x) : x - 22;
+    Write(t, x / 512, y / 1024, size / 1024, c, align, font, room / 512);
+}
 inline void Line(float x1, float y1, float x2, float y2, float w, uint32_t c) { drawLine(x1 / 512, y1 / 1024, x2 / 512, y2 / 1024, w / 1024, c); }
 
 inline uint32_t Mix(uint32_t a, uint32_t b, float t) {
@@ -78,8 +118,15 @@ inline uint32_t Mix(uint32_t a, uint32_t b, float t) {
     return out;
 }
 
+// In the game's language, and in capitals.
 inline std::string Upper(std::string t) {
-    for (char& c : t) if (c >= 'a' && c <= 'z') c -= 32;
+    t = maze::T(t);
+    for (size_t i = 0; i < t.size(); i++) {
+        const unsigned char a = t[i], b = i + 1 < t.size() ? t[i + 1] : 0;
+        if (a >= 'a' && a <= 'z') t[i] -= 32;
+        else if (a == 0xC3 && b >= 0xA0 && b != 0xB7) t[++i] -= 32;
+        else if ((a == 0xC4 && (b == 0x85 || b == 0x87 || b == 0x99)) || (a == 0xC5 && (b == 0x82 || b == 0x84 || b == 0x93 || b == 0x9B || b == 0xBA || b == 0xBC))) t[++i]--;
+    }
     return t;
 }
 
@@ -130,7 +177,7 @@ inline void Back(int logo, int page) {
     float x = 22;
     for (int i = 0; i < PAGES; i++) {
         Slant(x, 92, TABS[i].width, 46, i == page ? 0xE4E4E4FF : TAB, true);
-        Text(TABS[i].name, x + TABS[i].width / 2, 99, 30, i == page ? DARK : WHITE, 1);
+        Text(TABS[i].name, x + TABS[i].width / 2, 99, 30, i == page ? DARK : WHITE, 1, BOLD, TABS[i].width - 14);
         x += TABS[i].width + 2;
     }
 }
@@ -224,7 +271,7 @@ inline void Choice(const char* text, float y, float h, bool chosen, bool play = 
         drawPoly(xy, 3, c);
     }
     float size = strlen(text) > 17 ? 36.0f : 42.0f;
-    Text(text, play ? 88.0f : 46.0f, y + h / 2 - size * 0.6f, size, c);
+    Text(text, play ? 88.0f : 46.0f, y + h / 2 - size * 0.6f, size, c, 0, BOLD, (!chosen ? 480.0f : several ? 385.0f : 425.0f) - (play ? 88 : 46));
     if (!chosen) return;
     if (g_button) {
         Disc(456, y + h / 2, 23, DARK);
@@ -331,6 +378,32 @@ inline void NewsPage(int logo, const Update& update, int answer) {
 inline void GearText(int gear, char (&out)[8]) { snprintf(out, sizeof(out), gear > 0 ? "%d" : gear < 0 ? "R" : "N", gear); }
 
 // A rev counter like the game's own: a ring, a number for every 1000, red from the redline on.
+// Something that moves over the page, drawn within X, Y, W, H and shown at TOX, TOY. On the phone's own screen it is a picture of
+// its own, so there must only be few different ones: no DRAW may depend on a number that can be anything.
+template <class F> void Moving(float x, float y, float w, float h, float toX, float toY, F draw) {
+    if (!paper::g_page || !paper::g_parts) return;
+    std::vector<paper::Mark>* page = paper::g_page;
+    paper::Part part{{}, x / 512, y / 1024, w / 512, h / 1024, toX / 512, toY / 1024};
+    paper::g_page = &part.marks;
+    draw();
+    paper::g_page = page;
+    paper::g_parts->push_back(std::move(part));
+}
+
+// A text in the middle of X whose numbers change: letter by letter, so there are only ten pictures for all of them.
+inline void Counter(const std::string& number, const std::string& rest, float x, float y, float size, uint32_t c) {
+    if (!paper::g_parts || !g_measure) return Text((number + rest).c_str(), x, y, size, c, 1, BOLD, 176);
+    const std::string behind = maze::T("#" + rest).substr(rest.empty() ? 0 : 1);
+    const float cell = Wide("0", BOLD) * size, tail = rest.empty() ? 0 : Wide(behind, BOLD) * size, pad = size * 0.12f;
+    float at = x - (cell * number.size() + tail) / 2;
+    for (char d : number) {
+        const char one[2] = {d, 0};
+        Moving(100, 100, cell + 2 * pad, size * 1.25f, at - pad, y, [&] { Text(one, 100 + pad + cell / 2, 100, size, c, 1); });
+        at += cell;
+    }
+    if (tail > 0) Moving(100, 100, tail + 2 * pad, size * 1.25f, at - pad, y, [&] { drawTextFont(behind.c_str(), (100 + pad) / 512, 100 / 1024.0f, size / 1024, c, 0, BOLD); });
+}
+
 inline void Gauge(const Live& live, float cx, float cy, float radius) {
     constexpr float FROM = 145, SWEEP = 233, WIDE = 26, RAD = 3.14159265f / 180;
     int top = live.redline > 0 ? std::clamp((int)std::ceil(live.redline * 1.05f / 1000), 2, 16) : 8;
@@ -352,7 +425,17 @@ inline void Gauge(const Live& live, float cx, float cy, float radius) {
     float red = live.redline > 0 ? live.redline : top * 1000.0f;
     arc(angle(0), angle(red), TRACK);
     if (live.redline > 0) arc(angle(red), angle(top * 1000.0f), RED);
-    if (live.hasRpm && live.rpm > 0) arc(angle(0), angle(std::min(live.rpm, red)), WHITE);
+    if (live.hasRpm && live.rpm > 0 && !paper::g_parts) arc(angle(0), angle(std::min(live.rpm, red)), WHITE);
+    if (live.hasRpm && live.rpm > 0 && paper::g_parts) {
+        // In steps of three degrees, each a piece of its own.
+        const int steps = (int)std::lround((angle(std::min(live.rpm, red)) / RAD - FROM) / 3);
+        for (int i = 0; i < steps; i++) {
+            const float a = (FROM + 3 * i) * RAD, b = a + 3.3f * RAD, in = radius - WIDE;
+            float left = 1e9f, up = 1e9f, right = 0, down = 0;
+            for (float t : {a, b}) for (float r : {in, radius}) left = std::min(left, cx + r * cosf(t)), right = std::max(right, cx + r * cosf(t)), up = std::min(up, cy + r * sinf(t)), down = std::max(down, cy + r * sinf(t));
+            Moving(left - 3, up - 3, right - left + 6, down - up + 6, left - 3, up - 3, [&] { arc(a, b, WHITE); });
+        }
+    }
     char text[16];
     int every = top > 10 ? 2 : 1;
     for (int i = 0; i <= top; i++) {
@@ -372,14 +455,18 @@ inline void LivePage(int logo, const Live& live, dyno::State state, int action, 
     Gauge(live, CX, CY, 200);
     char text[64], gear[8];
     snprintf(text, sizeof(text), "%.0f", units.Speed(live.speed));
-    Text(text, CX, 300, 124, WHITE, 1);
+    if (paper::g_parts) Counter(text, "", CX, 300, 124, WHITE);
+    else Text(text, CX, 300, 124, WHITE, 1);
     Text(units.SpeedName(), CX, 418, 32, SOFT, 1);
     if (live.hasRpm) snprintf(text, sizeof(text), "%.0f RPM", live.rpm);
     else snprintf(text, sizeof(text), "NO REVS");
-    Text(text, CX - 6, 494, 34, WHITE, 1);
+    if (paper::g_parts && live.hasRpm) Counter(std::to_string((int)std::lround(live.rpm / 10) * 10), " RPM", CX - 6, 494, 34, WHITE);
+    else Text(text, CX - 6, 494, 34, WHITE, 1, BOLD, 176);
     GearText(live.gear, gear);
     drawGradient(346 / 512.0f, 470 / 1024.0f, 86 / 512.0f, 86 / 1024.0f, PANEL, PANEL, 0, 12 / 1024.0f, 0);
-    Text(live.inCar ? gear : "-", 389, 474, 68, PINK, 1);
+    const char* shown = live.inCar ? gear : "-";
+    if (paper::g_parts) Moving(346, 470, 86, 86, 346, 470, [&] { Text(shown, 389, 474, 68, PINK, 1); });
+    else Text(shown, 389, 474, 68, PINK, 1);
     Told told = StateText(state, live.inCar);
     std::string title = Upper(told.title), now = told.now, next = told.next;
     if (update.state != NEWS_NONE && !Busy(state)) {
@@ -391,7 +478,7 @@ inline void LivePage(int logo, const Live& live, dyno::State state, int action, 
     Box(22, 622, 468, 60, PANEL);
     Text(title.c_str(), 46, 630, 42, state == dyno::BRAKING ? BETTER : PINK);
     Box(22, 684, 468, 180, SLATE);
-    Text(Upper(now).c_str(), 46, 708, now.size() > 19 ? 42.0f : now.size() > 15 ? 46.0f : 50.0f, WHITE);
+    Text(Upper(now).c_str(), 46, 708, maze::T(now).size() > 19 ? 42.0f : maze::T(now).size() > 15 ? 46.0f : 50.0f, WHITE);
     Text(next.c_str(), 46, 786, 34, SOFT, 0, PLAIN);
     ActionFoot(PAGE_LIVE, action, state, nullptr, live.inCar);
 }
@@ -478,8 +565,8 @@ inline void GraphPage(int logo, const dyno::Runs* runs, dyno::State state, int a
         }
         Curve(*now, false, X, Y, W, H, low, high, most, units, WHITE, 6);
         Curve(*now, true, X, Y, W, H, low, high, most, units, PINK, 6);
-        Text(("POWER " + std::string(units.PowerName())).c_str(), 42, 264, 32, PINK);
-        Text(("TORQUE " + std::string(units.TorqueName())).c_str(), 470, 264, 32, WHITE, 2);
+        Text(("POWER " + std::string(units.PowerName())).c_str(), 42, 264, 32, PINK, 0, BOLD, 205);
+        Text(("TORQUE " + std::string(units.TorqueName())).c_str(), 470, 264, 32, WHITE, 2, BOLD, 205);
     } else {
         Text("NO GRAPH FROM THIS RUN", 256, 366, 42, WHITE, 1);
         Text("Hold full throttle through a gear.", 256, 426, 30, SOFT, 1, PLAIN);
@@ -504,7 +591,7 @@ inline void GraphPage(int logo, const dyno::Runs* runs, dyno::State state, int a
     for (int i = 0; i < 4; i++) {
         const Row& row = rows[i];
         float y = 572 + i * 70.0f;
-        Text(Upper(row.name).c_str(), 24, y + 5, 34, WHITE);
+        Text(Upper(row.name).c_str(), 24, y + 5, 34, WHITE, 0, BOLD, 235);
         Slant(344, y, 146, 44, PANEL);
         Text(row.value.c_str(), 480, y + 1, 38, WHITE, 2);
         if (row.compared) Change(row.change, row.less, row.changed, 336, y + 6);
@@ -546,8 +633,8 @@ inline void TimesPage(int logo, const dyno::Runs* runs, dyno::State state, int a
         else if (i == TEST_QUARTER) n = snprintf(note, sizeof(note), "at %.0f %s", units.Speed(now->quarterSpeed), units.SpeedName());
         else if (i == TEST_BRAKE) n = snprintf(note, sizeof(note), "in %.2f s", units.Miles() ? now->mphBrakeTime : now->brakeTime);
         if (v > 0 && record > 0) write(record, false, best), snprintf(note + n, sizeof(note) - n, "%sbest %s", n ? ", " : "", best);
-        Text(Upper(name).c_str(), 24, y + 4, 38, WHITE);
-        Text(note, 24, y + 50, 28, SOFT, 0, PLAIN);
+        Text(Upper(name).c_str(), 24, y + 4, 38, WHITE, 0, BOLD, 280);
+        Text(note, 24, y + 50, 28, SOFT, 0, PLAIN, v > 0 ? 360.0f : 460.0f);
         if (v > 0) write(v, false, text);
         else snprintf(text, sizeof(text), "-");
         Slant(314, y, 176, 48, PANEL);
@@ -593,7 +680,7 @@ inline void RankPage(int logo, const std::vector<Ranked>& cars, int by, int firs
     std::string title = by == RANK_POWER ? "Power" : TestOf(RankTest(by), units).name;
     if (by == RANK_FULL) title += TestOf(TEST_FULL, units).unit;
     if (cars.empty()) Nothing("No results yet", "Run a car and it shows up here.");
-    else Text(Upper("Best " + title).c_str(), 26, 156, 38, WHITE);
+    else Text(Upper("Best " + title).c_str(), 26, 156, 38, WHITE, 0, BOLD, 340);
     char text[64], value[32];
     if (!cars.empty()) {
         snprintf(text, sizeof(text), "%d-%d / %d", first + 1, std::min(first + RANK_LINES, (int)cars.size()), (int)cars.size());
@@ -638,8 +725,8 @@ inline void HudPage(int logo, const Hud& hud, int row) {
         bool part = item || i == ROW_PLACE || i == ROW_OPACITY, faint = part && !hud.on; // of the HUD
         if (chosen) Chosen(22, y, 468, 59);
         else drawGradient(22 / 512.0f, (y + 59) / 1024, 468 / 512.0f, 2 / 1024.0f, LINE, 0x4A4A5500, 1, 0, 0);
-        Text(name, part ? 68.0f : 42.0f, y + 11, 32, chosen ? DARK : faint ? SOFT : WHITE, 0, LIST);
-        Text(value ? value : on ? "ON" : "OFF", 476, y + 9, value ? 34.0f : 38.0f, chosen ? DARK : faint || (!value && !on) ? SOFT : value ? WHITE : BETTER, 2);
+        Text(name, part ? 68.0f : 42.0f, y + 11, 32, chosen ? DARK : faint ? SOFT : WHITE, 0, LIST, value ? 215.0f : 320.0f);
+        Text(value ? value : on ? "ON" : "OFF", 476, y + 9, value ? 34.0f : 38.0f, chosen ? DARK : faint || (!value && !on) ? SOFT : value ? WHITE : BETTER, 2, BOLD, 175);
     }
     Foot(row == ROW_PLACE ? "Move it" : row == ROW_OPACITY || row == ROW_SOUND || row == ROW_UNITS ? "Change" : "On or off", true);
 }
@@ -712,9 +799,9 @@ public:
         drawGradient(x, y, w * 0.3f, h, clear, dark, 1, 0, 0);
         drawRect(x + w * 0.3f, y, w * 0.4f, h, dark);
         drawGradient(x + w * 0.7f, y, w * 0.3f, h, dark, clear, 1, 0, 0);
-        Write(Upper(c.name).c_str(), 0.5f, y + 0.008f, 0.032f, Fade(PINK, show), 1, BOLD);
-        Write(c.value.c_str(), 0.5f, y + 0.037f, 0.076f, Fade(WHITE, show), 1, BOLD);
-        if (!c.note.empty()) Write(c.note.c_str(), 0.5f, y + 0.12f, 0.029f, Fade(c.noteColour, show), 1, BOLD);
+        Write(Upper(c.name).c_str(), 0.5f, y + 0.008f, 0.032f, Fade(PINK, show), 1, BOLD, w * 0.94f);
+        Write(c.value.c_str(), 0.5f, y + 0.037f, 0.076f, Fade(WHITE, show), 1, BOLD, w * 0.94f);
+        if (!c.note.empty()) Write(c.note.c_str(), 0.5f, y + 0.12f, 0.029f, Fade(c.noteColour, show), 1, BOLD, w * 0.94f);
     }
 
 private:
@@ -744,7 +831,7 @@ inline Callout RecordCallout(uint32_t beaten, const std::string& car, const Unit
         if (!(beaten >> i & 1)) continue;
         const char* name = dyno::RECORDS[i].value == &dyno::Result::peakPower ? "Power" : nullptr;
         for (int test : {TEST_FULL, TEST_HIGH, TEST_QUARTER, TEST_BRAKE}) if (TestOf(test, units).value == dyno::RECORDS[i].value) name = TestOf(test, units).name;
-        if (name) list += (list.empty() ? "" : ", ") + std::string(name);
+        if (name) list += (list.empty() ? "" : ", ") + maze::T(name);
     }
     return {car, list.empty() ? "" : "NEW RECORD!", list, YELLOW};
 }
@@ -787,7 +874,7 @@ inline void DrawHud(const Hud& hud, const Live& live, float power, float torque,
     if (measured) {
         drawRect(x, y, w, HEAD, Fade(PANEL, back));
         drawRect(x, y + HEAD - 0.003f, w, 0.003f, Fade(measured, 0.45f + 0.55f * Pulse(time)));
-        Write(Upper(StateText(state, true).title).c_str(), left, y + 0.003f, 0.030f, measured, 0, BOLD);
+        Write(Upper(StateText(state, true).title).c_str(), left, y + 0.003f, 0.030f, measured, 0, BOLD, wide * 0.75f);
         char text[16];
         snprintf(text, sizeof(text), "%.1f s", seconds);
         if (state != dyno::READY) Write(text, right, y + 0.003f, 0.030f, WHITE, 2, BOLD);
@@ -815,7 +902,7 @@ inline void DrawHud(const Hud& hud, const Live& live, float power, float torque,
         y += REVS;
     }
     for (const Row& row : rows) {
-        Write(row.name.c_str(), left, y + 0.002f, 0.028f, SOFT, 0, BOLD);
+        Write(row.name.c_str(), left, y + 0.002f, 0.028f, SOFT, 0, BOLD, wide * 0.55f);
         Write(row.value, right, y, 0.031f, WHITE, 2, BOLD);
         y += ROW;
         if (row.bar) bar(left, y, wide, row.share, row.mark, WHITE), y += BAR;
@@ -843,7 +930,7 @@ inline void Strip(const Live& live, dyno::State state, const dyno::Result& r, do
         float xy[8] = {0.5f - tw / 2 + lean, y - 0.034f, 0.5f + tw / 2 - lean, y - 0.034f, 0.5f + tw / 2, y, 0.5f - tw / 2, y};
         drawPoly(xy, 4, PANEL);
         if (running) Lamp(0.5f - tw / 2 + 0.022f / shape, y - 0.017f, 0.007f, Fade(PINK, 0.3f + 0.7f * Pulse(time)), shape);
-        Write(running ? "MEASURING" : "BRAKE TO A STOP", 0.5f + (running ? 0.009f / shape : 0), y - 0.033f, 0.029f, colour, 1, BOLD);
+        Write(running ? "MEASURING" : "BRAKE TO A STOP", 0.5f + (running ? 0.009f / shape : 0), y - 0.033f, 0.029f, colour, 1, BOLD, tw - (running ? 0.07f : 0.03f) / shape);
         float share = live.redline > 0 ? std::clamp(live.rpm / live.redline, 0.0f, 1.0f) : 0, left = x + w * 0.03f, wide = w * 0.94f;
         drawRect(left, y + 0.058f, wide, 0.010f, 0x8A8A9080);
         drawRect(left, y + 0.058f, wide * share, 0.010f, share > 0.94f ? RED : WHITE);
@@ -864,7 +951,9 @@ inline void Strip(const Live& live, dyno::State state, const dyno::Result& r, do
         for (int test : {TEST_FULL, TEST_SHORT}) {
             const TestInfo& info = TestOf(test, units);
             if (r.*info.value <= 0) continue;
-            snprintf(text + n, sizeof(text) - n, "%s%s in %.2f s", n ? "    " : "", info.name, r.*info.value);
+            char reached[48];
+            snprintf(reached, sizeof(reached), "%s in %.2f s", info.name, r.*info.value);
+            snprintf(text + n, sizeof(text) - n, "%s%s", n ? "    " : "", maze::T(reached).c_str());
             break;
         }
     } else if (state == dyno::READY && !phone) snprintf(text, sizeof(text), lights >= 0 && lights < 4 ? "WAIT FOR GREEN" : "FULL THROTTLE!");
@@ -872,7 +961,7 @@ inline void Strip(const Live& live, dyno::State state, const dyno::Result& r, do
         Told told = StateText(state, live.inCar);
         snprintf(text, sizeof(text), "%s", Upper(state == dyno::TOO_SHORT ? std::string(told.title) + ". " + told.now : told.now).c_str());
     }
-    Write(text, 0.5f, y + h * 0.26f, h * 0.46f, state == dyno::READY ? lights >= 0 && lights < 4 ? AMBER : GREEN : WHITE, 1, BOLD);
+    Write(text, 0.5f, y + h * 0.26f, h * 0.46f, state == dyno::READY ? lights >= 0 && lights < 4 ? AMBER : GREEN : WHITE, 1, BOLD, w * 0.94f);
 }
 
 } // namespace screens

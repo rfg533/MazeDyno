@@ -2,6 +2,14 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+1.0.5
+- The app, the HUD and the start lights now speak your game's language:
+  English, German, French, Spanish, Portuguese and Polish. Found a
+  strange translation? Tell me and I'll fix it.
+- Fixed the phone's screen on Vodka Continued's Native renderer. It
+  could show the wrong tab or old numbers, most of all while driving.
+- Runs are measured as before, and your results and settings are kept.
+
 1.0.1
 - Revs, gear, power and the graph now also work if you only have VISE.
   Before, the app showed 0 rpm there.
