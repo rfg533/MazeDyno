@@ -26,6 +26,7 @@ Did that engine swap really make the car faster? Open **Maze Dyno** on your phon
 ![Watch it while you drive](images/4-watch-it-while-you-drive.jpg)
 ![Every time from one run](images/6-every-time-from-one-run.jpg)
 ![Which car is fastest?](images/8-which-car-is-fastest.jpg)
+![Speaks your language](images/9-speaks-your-language.jpg)
 
 ## 🆕 New in 1.0.5
 
