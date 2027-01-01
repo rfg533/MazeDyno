@@ -1,4 +1,4 @@
-MAZE DYNO 1.0.5 - INSTALLATION
+MAZE DYNO 1.1.0 - INSTALLATION
 ==============================
 By maze179
 

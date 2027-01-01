@@ -2,6 +2,13 @@ MAZE DYNO - CHANGELOG
 =====================
 By maze179
 
+1.1.0
+- Fixed short freezes every 5 seconds that some players had, even with
+  the app closed. The mod kept checking the game's language; now it
+  checks once, in tiny steps, and then stops. Thanks to PomidorXD for
+  the report and for finding the cause!
+- Your results and settings are kept.
+
 1.0.5
 - The app, the HUD and the start lights now speak your game's language:
   English, German, French, Spanish, Portuguese and Polish. Found a

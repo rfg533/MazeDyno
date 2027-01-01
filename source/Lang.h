@@ -63,38 +63,120 @@ inline std::string T(const std::string& english) {
 
 // The language of the game's own texts, by letters and short words of each language. The game's own number for it means
 // nothing we know in this build. Italian is here only so it isn't taken for French or Portuguese.
-// From a ViceHook that may be older than this function, so it is looked up.
-inline int (*textLabel)(uint32_t, char*, int) = nullptr;
+// Counts the signs of each language in the texts it is given.
+struct LanguageSigns {
+    std::vector<int> found;
+    int letters = 0, texts = 0;
 
-inline int GuessLanguage(const std::vector<uint32_t>& labels, std::string* why = nullptr, int* read = nullptr) {
     struct Signs { int language; const char* code; std::vector<const char*> all; };
-    static const Signs SIGNS[] = {
-        {POLISH, "pl", {"ł", "Ł", "ą", "ę", "ś", "Ś", "ż", "Ż", "ź", "ć", "ń"}},
-        {GERMAN, "de", {"ä", "ö", "ü", "Ä", "Ö", "Ü", "ß", " und ", " für ", " der ", " die "}},
-        {FRENCH, "fr", {"ê", "è", "œ", " les ", " des ", " du ", " et ", " votre ", " d'", " l'"}},
-        {SPANISH, "es", {"ñ", "¿", "¡", "ción", " el ", " los ", " las ", " del ", " y "}},
-        {PORTUGUESE, "pt", {"ã", "õ", "ção", " do ", " dos ", " da ", " das ", " em ", " os "}},
-        {ENGLISH, "it", {" di ", " il ", " della ", " gli ", "zione", " è ", " le ", " da "}},
-    };
-    int best = 0, language = ENGLISH;
-    std::vector<int> found(std::size(SIGNS));
-    for (uint32_t label : labels) {
-        char raw[512] = {};
-        if (!textLabel || textLabel(label, raw, sizeof(raw)) <= 0) continue;
-        if (read) *read += (int)strlen(raw);
-        raw[sizeof(raw) - 1] = 0;
+    static const std::vector<Signs>& All() {
+        static const std::vector<Signs> SIGNS = {
+            {POLISH, "pl", {"ł", "Ł", "ą", "ę", "ś", "Ś", "ż", "Ż", "ź", "ć", "ń"}},
+            {GERMAN, "de", {"ä", "ö", "ü", "Ä", "Ö", "Ü", "ß", " und ", " für ", " der ", " die "}},
+            {FRENCH, "fr", {"ê", "è", "œ", " les ", " des ", " du ", " et ", " votre ", " d'", " l'"}},
+            {SPANISH, "es", {"ñ", "¿", "¡", "ción", " el ", " los ", " las ", " del ", " y "}},
+            {PORTUGUESE, "pt", {"ã", "õ", "ção", " do ", " dos ", " da ", " das ", " em ", " os "}},
+            {ENGLISH, "it", {" di ", " il ", " della ", " gli ", "zione", " è ", " le ", " da "}},
+        };
+        return SIGNS;
+    }
+
+    void Add(const char* raw) {
+        found.resize(All().size());
+        letters += (int)strlen(raw), texts++;
         const std::string text = " " + std::string(raw) + " ";
-        for (size_t i = 0; i < std::size(SIGNS); i++) {
-            for (const char* sign : SIGNS[i].all) {
+        for (size_t i = 0; i < All().size(); i++) {
+            for (const char* sign : All()[i].all) {
                 for (size_t at = text.find(sign); at != std::string::npos; at = text.find(sign, at + 1)) found[i]++;
             }
         }
     }
-    for (size_t i = 0; i < std::size(SIGNS); i++) {
-        if (why) *why += (i ? " " : "") + std::string(SIGNS[i].code) + " " + std::to_string(found[i]);
-        if (found[i] > best) best = found[i], language = SIGNS[i].language;
+
+    int Language(std::string* why = nullptr) const {
+        int best = 0, language = ENGLISH;
+        for (size_t i = 0; i < All().size(); i++) {
+            const int count = i < found.size() ? found[i] : 0;
+            if (why) *why += (i ? " " : "") + std::string(All()[i].code) + " " + std::to_string(count);
+            if (count > best) best = count, language = All()[i].language;
+        }
+        return best >= 5 ? language : ENGLISH;
     }
-    return best >= 5 ? language : ENGLISH;
-}
+};
+
+// Finds the game's language from the phone's messages without holding the game up: one call to ViceHook a step, and it is
+// over once two looks in a row agree. On some launchers these calls take long (MazeDyno#1): the second slow one
+// ends it, and the language stays as it was. The first may only be slow because the game has just loaded. Thread is VhPhoneThread; a template so the tests can do without ViceHook.
+template <class Thread>
+struct LanguageLook {
+    int (*threads)(Thread*, int) = nullptr;
+    int (*messages)(uint32_t, uint32_t*, int) = nullptr;
+    int (*label)(uint32_t, char*, int) = nullptr;
+    double (*now)() = nullptr; // milliseconds
+
+    static constexpr double SLOW = 8;     // ms, one call
+    static constexpr int LOOKS = 60;      // then it gives up
+    enum State { LOOKING, FOUND, SLOW_CALL, GAVE_UP } state = LOOKING;
+    int language = -1;
+    double longest = 0;
+    const char* slowest = "";
+    LanguageSigns signs;
+
+    // True in the step it ends in.
+    bool Step(uint64_t clock) {
+        if (state != LOOKING || clock < next) return false;
+        switch (part) {
+        case 0: {
+            if (looks++ >= LOOKS) return End(GAVE_UP);
+            count = 0, at = 0, labels.clear(), signs = {};
+            if (!Timed("phoneThreads", [&] { count = threads(all, 24); })) return End(SLOW_CALL);
+            count = count > 24 ? 24 : count;
+            if (count <= 0) return Wait(clock);
+            part = 1;
+            return false;
+        }
+        case 1: {
+            uint32_t keys[24] = {};
+            int n = 0;
+            if (!Timed("phoneMessages", [&] { n = messages(all[at].thread, keys, 24); })) return End(SLOW_CALL);
+            for (int k = 0; k < n && k < 24; k++) labels.push_back(keys[k]);
+            if (++at < count && labels.size() < 120) return false;
+            at = 0, part = 2;
+            return false;
+        }
+        default: {
+            if (at < (int)labels.size()) {
+                char raw[512] = {};
+                int length = 0;
+                if (!Timed("textLabelGet", [&] { length = label(labels[at], raw, sizeof(raw)); })) return End(SLOW_CALL);
+                raw[sizeof(raw) - 1] = 0;
+                if (length > 0) signs.Add(raw);
+                if (++at < (int)labels.size()) return false;
+            }
+            const int guess = signs.Language();
+            // Little text without the signs of another language isn't English yet.
+            if (guess == ENGLISH && signs.letters < 600) return Wait(clock);
+            if (guess != before) { before = guess; return Wait(clock); }
+            language = guess;
+            return End(FOUND);
+        }
+        }
+    }
+
+private:
+    Thread all[24] = {};
+    std::vector<uint32_t> labels;
+    uint64_t next = 0;
+    int part = 0, count = 0, at = 0, looks = 0, slow = 0, before = -1;
+
+    bool Wait(uint64_t clock) { part = 0, next = clock + (looks < 12 ? 5000 : 60000); return false; }
+    bool End(State end) { state = end; labels.clear(); return true; }
+    template <class Call> bool Timed(const char* name, Call call) {
+        const double start = now();
+        call();
+        const double took = now() - start;
+        if (took > longest) longest = took, slowest = name;
+        return took <= SLOW || ++slow < 2;
+    }
+};
 
 } // namespace maze

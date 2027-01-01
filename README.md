@@ -6,7 +6,7 @@
 
 **A dyno on your in-game phone for GTA VI**
 
-![Version](https://img.shields.io/badge/version-1.0.5-ff4fb4)
+![Version](https://img.shields.io/badge/version-1.1.0-ff4fb4)
 ![Game build](https://img.shields.io/badge/game_build-1.0.2.1-12bdbb)
 ![ViceHook](https://img.shields.io/badge/ViceHook-0.33.0%2B-7c3a9c)
 ![Licence](https://img.shields.io/badge/licence-MIT-ffb84d)
@@ -28,7 +28,12 @@ Did that engine swap really make the car faster? Open **Maze Dyno** on your phon
 ![Which car is fastest?](images/8-which-car-is-fastest.jpg)
 ![Speaks your language](images/9-speaks-your-language.jpg)
 
-## 🆕 New in 1.0.5
+## 🆕 New in 1.1.0
+
+- Fixed short freezes every 5 seconds that some players had, even with the app closed. The mod kept checking the game's language; now it checks once, in tiny steps, and then stops. Thanks to PomidorXD for the report and for finding the cause!
+- Your results and settings are kept.
+
+## 🔧 New in 1.0.5
 
 - The app, the HUD and the start lights now speak your game's language: English, German, French, Spanish, Portuguese and Polish. Found a strange translation? Tell me and I'll fix it.
 - Fixed the phone's screen on Vodka Continued's Native renderer. It could show the wrong tab or old numbers, most of all while driving.

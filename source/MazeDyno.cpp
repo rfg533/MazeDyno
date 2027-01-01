@@ -28,7 +28,7 @@
 #include "Dyno.h"
 #include "Screens.h"
 
-#define MOD_VERSION "1.0.5"
+#define MOD_VERSION "1.1.0"
 
 namespace {
 
@@ -573,40 +573,41 @@ void ReadLanguage() {
     LogLine("a", "Language: \"%s\" by %s.", maze::LANGUAGE_CODES[language], by);
 }
 
-// Looked at every few seconds, so it also follows a change while playing. The script's own thread only.
+// Once a game, in small steps: see LanguageLook. The script's own thread only. The functions may be missing in an older
+// ViceHook, so they are looked up.
 void FollowLanguage(ULONGLONG clock) {
-    static ULONGLONG looked = 0;
-    static int before = -1;
-    if (!g_autoLanguage || clock - looked < 5000) return;
-    looked = clock;
-    static const HMODULE hook = [] {
-        HMODULE found = nullptr; // whatever its file is called: where one of its functions is
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&showNotification, &found);
-        return found;
-    }();
-    static const auto threads = hook ? (int (*)(VhPhoneThread*, int))GetProcAddress(hook, "phoneThreads") : nullptr;
-    static const auto messages = hook ? (int (*)(uint32_t, uint32_t*, int))GetProcAddress(hook, "phoneMessages") : nullptr;
-    maze::textLabel = hook ? (int (*)(uint32_t, char*, int))GetProcAddress(hook, "textLabelGet") : nullptr;
-    if (!threads || !messages || !maze::textLabel) return;
-    VhPhoneThread all[24] = {};
-    std::vector<uint32_t> labels;
-    const int count = std::min(threads(all, 24), 24);
-    for (int i = 0; i < count && labels.size() < 120; i++) {
-        uint32_t keys[24] = {};
-        const int n = std::min(messages(all[i].thread, keys, 24), 24);
-        for (int k = 0; k < n; k++) labels.push_back(keys[k]);
+    if (!g_autoLanguage) return;
+    static maze::LanguageLook<VhPhoneThread> look;
+    if (!look.now) {
+        HMODULE hook = nullptr; // whatever its file is called: where one of its functions is
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&showNotification, &hook);
+        if (hook) {
+            look.threads = (int (*)(VhPhoneThread*, int))GetProcAddress(hook, "phoneThreads");
+            look.messages = (int (*)(uint32_t, uint32_t*, int))GetProcAddress(hook, "phoneMessages");
+            look.label = (int (*)(uint32_t, char*, int))GetProcAddress(hook, "textLabelGet");
+        }
+        look.now = [] {
+            LARGE_INTEGER rate, time;
+            QueryPerformanceFrequency(&rate), QueryPerformanceCounter(&time);
+            return time.QuadPart * 1000.0 / rate.QuadPart;
+        };
+        if (!look.threads || !look.messages || !look.label) g_autoLanguage = false;
+        return;
+    }
+    if (!look.Step(clock)) return;
+    g_autoLanguage = false; // done for this game
+    if (look.state != look.FOUND) {
+        LogLine("a", "Language: stays \"%s\", %s (longest call %.1f ms, %s).", maze::LANGUAGE_CODES[maze::g_language],
+            look.state == look.SLOW_CALL ? "reading the game's texts is slow here" : "too few messages on the phone", look.longest, look.slowest);
+        return;
     }
     std::string why;
-    int letters = 0;
-    const int language = maze::GuessLanguage(labels, &why, &letters);
-    // Little text without the signs of another language isn't English yet.
-    if (language == maze::ENGLISH && letters < 600) return;
-    const bool sure = language == before;
-    before = language;
-    if (!sure || language == maze::g_language) return;
-    LogLine("a", "Language: \"%s\" by %d messages, %d letters (%s).", maze::LANGUAGE_CODES[language], (int)labels.size(), letters, why.c_str());
-    maze::g_language = language;
-    const std::string code = maze::LANGUAGE_CODES[language];
+    look.signs.Language(&why);
+    LogLine("a", "Language: \"%s\" by %d messages, %d letters (%s), longest call %.1f ms, %s.", maze::LANGUAGE_CODES[look.language],
+        look.signs.texts, look.signs.letters, why.c_str(), look.longest, look.slowest);
+    if (look.language == maze::g_language) return;
+    maze::g_language = look.language;
+    const std::string code = maze::LANGUAGE_CODES[look.language];
     WritePrivateProfileStringW(L"Language", L"Found", std::wstring(code.begin(), code.end()).c_str(), PathNextToPlugin(L".ini").c_str());
 }
 
